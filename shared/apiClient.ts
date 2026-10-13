@@ -49,6 +49,11 @@ export function createApiClient(o: ApiClientOptions) {
     postLoad: (l: NewLoad) => call<{ load: StoredLoad; created: boolean }>('POST', '/api/loads', l),
     approve: (id: number) => call<StoredLoad>('POST', `/api/loads/${id}/approve`),
     skip: (id: number) => call<StoredLoad>('POST', `/api/loads/${id}/skip`),
+    /** approved → queued: takes back auto-approved loads that were not sent in their own cycle. */
+    requeue: (id: number) => call<StoredLoad>('POST', `/api/loads/${id}/requeue`),
+    /** Fill in the broker email of a `no_email` load and move it to `status` (default queued). */
+    setContact: (id: number, c: { brokerEmail: string; brokerPhone?: string | null; status?: 'queued' | 'approved' }) =>
+      call<StoredLoad>('POST', `/api/loads/${id}/contact`, c),
     pendingApprovals: () => call<StoredLoad[]>('GET', '/api/pending-approvals'),
     postEmail: (e: Omit<EmailRecord, 'id'>) => call<EmailRecord>('POST', '/api/emails', e),
     pollableEmails: (sinceIso: string) => call<EmailRecord[]>('GET', `/api/emails/pollable?since=${encodeURIComponent(sinceIso)}`),

@@ -12,6 +12,11 @@ export interface Store {
   getLoadDetail(id: number): Promise<LoadDetail | null>;
   /** Returns true if a row changed. `onlyFrom` restricts which current statuses may transition. */
   setLoadStatus(id: number, status: LoadStatus, onlyFrom?: LoadStatus[]): Promise<boolean>;
+  /**
+   * Fill in the broker contact of a load that is still `no_email` and move it to `status`.
+   * The phone is replaced only when a non-null one is given. True only if a `no_email` row changed.
+   */
+  setLoadContact(id: number, contact: { brokerEmail: string; brokerPhone: string | null }, status: LoadStatus): Promise<boolean>;
   insertEmail(e: Omit<EmailRecord, 'id'>): Promise<EmailRecord>;
   getEmail(id: number): Promise<EmailRecord | null>;
   /** Sent emails with a Gmail thread id, sent at or after `sinceIso`. */

@@ -2,7 +2,7 @@ import type { Store } from './store';
 import { LOAD_STATUSES, type LoadStatus } from '../../shared/types';
 import { defaultSettings, validateSettings } from '../../shared/settings';
 import { computeRpm } from '../../shared/rpm';
-import { parseEmail, parseEvent, parseNewLoad, parseReply } from './validate';
+import { parseContact, parseEmail, parseEvent, parseNewLoad, parseReply } from './validate';
 
 export interface Deps {
   store: Store;
@@ -88,16 +88,34 @@ async function route(req: Request, url: URL, deps: Deps): Promise<Response> {
     return d ? json(200, d) : err(404, 'load not found');
   }
 
-  m = /^\/api\/loads\/(\d+)\/(approve|skip)$/.exec(p);
+  m = /^\/api\/loads\/(\d+)\/(approve|skip|requeue)$/.exec(p);
   if (m && method === 'POST') {
     const id = Number(m[1]);
     const detail = await store.getLoadDetail(id);
     if (!detail) return err(404, 'load not found');
     const [target, from]: [LoadStatus, LoadStatus[]] = m[2] === 'approve'
       ? ['approved', ['queued', 'failed']]
-      : ['skipped', ['found', 'queued', 'approved', 'failed']];
+      : m[2] === 'requeue'
+        ? ['queued', ['approved']]
+        : ['skipped', ['found', 'queued', 'approved', 'failed']];
     if (!(await store.setLoadStatus(id, target, from))) {
       return err(409, `cannot ${m[2]} a load that is ${detail.load.status}`);
+    }
+    return json(200, (await store.getLoadDetail(id))!.load);
+  }
+
+  m = /^\/api\/loads\/(\d+)\/contact$/.exec(p);
+  if (m && method === 'POST') {
+    const id = Number(m[1]);
+    const b = await readJson(req);
+    if (!b.ok) return b.res;
+    const r = parseContact(b.value);
+    if (!r.ok) return err(400, ...r.errors);
+    const detail = await store.getLoadDetail(id);
+    if (!detail) return err(404, 'load not found');
+    const { status, ...contact } = r.value;
+    if (!(await store.setLoadContact(id, contact, status))) {
+      return err(409, `cannot set the contact of a load that is ${detail.load.status}`);
     }
     return json(200, (await store.getLoadDetail(id))!.load);
   }

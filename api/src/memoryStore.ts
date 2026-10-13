@@ -42,6 +42,15 @@ export class MemoryStore implements Store {
     return true;
   }
 
+  async setLoadContact(id: number, contact: { brokerEmail: string; brokerPhone: string | null }, status: LoadStatus) {
+    const load = this.loads.find((l) => l.id === id);
+    if (!load || load.status !== 'no_email') return false;
+    load.brokerEmail = contact.brokerEmail;
+    if (contact.brokerPhone !== null) load.brokerPhone = contact.brokerPhone;
+    load.status = status;
+    return true;
+  }
+
   async insertEmail(e: Omit<EmailRecord, 'id'>) {
     const rec: EmailRecord = { ...e, id: this.emails.length + 1 };
     this.emails.push(rec);

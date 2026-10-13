@@ -37,3 +37,17 @@ describe('api client against the real router', () => {
     await expect(bad.getSettings()).rejects.toMatchObject({ status: 401 });
   });
 });
+
+describe('api client: requeue and contact', () => {
+  it('requeues an approved load and sets contact on a no_email load', async () => {
+    const { api } = makeHarness();
+    const a = (await api.postLoad({ ...makeLoad({ datLoadId: 'A' }), status: 'approved' })).load;
+    expect((await api.requeue(a.id)).status).toBe('queued');
+    await expect(api.requeue(a.id)).rejects.toMatchObject({ status: 409 });
+    const b = (await api.postLoad({ ...makeLoad({ datLoadId: 'B', brokerEmail: null }), status: 'no_email' })).load;
+    const up = await api.setContact(b.id, { brokerEmail: 'ops@acme.example', brokerPhone: null, status: 'approved' });
+    expect(up.status).toBe('approved');
+    expect(up.brokerEmail).toBe('ops@acme.example');
+    await expect(api.setContact(b.id, { brokerEmail: 'ops@acme.example' })).rejects.toMatchObject({ status: 409 });
+  });
+});

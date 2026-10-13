@@ -102,6 +102,14 @@ export class D1Store implements Store {
     return (res.meta.changes ?? 0) > 0;
   }
 
+  async setLoadContact(id: number, contact: { brokerEmail: string; brokerPhone: string | null }, status: LoadStatus) {
+    const res = await this.db
+      .prepare("UPDATE loads SET broker_email = ?, broker_phone = COALESCE(?, broker_phone), status = ? WHERE id = ? AND status = 'no_email'")
+      .bind(contact.brokerEmail, contact.brokerPhone, status, id)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
+  }
+
   async insertEmail(e: Omit<EmailRecord, 'id'>) {
     const res = await this.db
       .prepare('INSERT INTO emails (load_id, gmail_message_id, gmail_thread_id, subject, body, sent_at, status, error) VALUES (?,?,?,?,?,?,?,?)')

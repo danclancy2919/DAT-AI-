@@ -219,3 +219,73 @@ describe('heartbeat, events, stats', () => {
     expect((await call('POST', '/api/events', { type: '', detail: 'x' })).status).toBe(400);
   });
 });
+
+describe('requeue', () => {
+  it('moves an approved load back to queued', async () => {
+    const a = (await call('POST', '/api/loads', newLoad({ status: 'approved' }))).body.load;
+    const r = await call('POST', `/api/loads/${a.id}/requeue`);
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('queued');
+    expect((await call('GET', '/api/pending-approvals')).body).toEqual([]);
+  });
+  it('409s from any status other than approved, 404s unknown ids', async () => {
+    const a = (await call('POST', '/api/loads', newLoad({ status: 'queued' }))).body.load;
+    const r = await call('POST', `/api/loads/${a.id}/requeue`);
+    expect(r.status).toBe(409);
+    expect(r.body.errors[0]).toBe('cannot requeue a load that is queued');
+    expect((await call('POST', '/api/loads/999/requeue')).status).toBe(404);
+  });
+});
+
+describe('contact', () => {
+  const noEmailLoad = async (over: Record<string, unknown> = {}) =>
+    (await call('POST', '/api/loads', newLoad({ status: 'no_email', brokerEmail: null, ...over }))).body.load;
+
+  it('sets the broker email (trimmed) and moves no_email to queued by default', async () => {
+    const a = await noEmailLoad();
+    const r = await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: '  ops@acme.example ', brokerPhone: '555-0199' });
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('queued');
+    expect(r.body.brokerEmail).toBe('ops@acme.example');
+    expect(r.body.brokerPhone).toBe('555-0199');
+  });
+  it('can move straight to approved', async () => {
+    const a = await noEmailLoad();
+    const r = await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'ops@acme.example', status: 'approved' });
+    expect(r.status).toBe(200);
+    expect(r.body.status).toBe('approved');
+  });
+  it('keeps the existing phone when none is given', async () => {
+    const a = await noEmailLoad({ brokerPhone: '555-0100' });
+    const r = await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'ops@acme.example', brokerPhone: null });
+    expect(r.body.brokerPhone).toBe('555-0100');
+    const b = await noEmailLoad({ datLoadId: 'L2', brokerPhone: '555-0101' });
+    const r2 = await call('POST', `/api/loads/${b.id}/contact`, { brokerEmail: 'ops@acme.example' });
+    expect(r2.body.brokerPhone).toBe('555-0101');
+  });
+  it('400s an unsafe or missing email and leaves the load alone', async () => {
+    const a = await noEmailLoad();
+    expect((await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'a@b.com\r\nBcc: x@y.com' })).status).toBe(400);
+    expect((await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'not an email' })).status).toBe(400);
+    expect((await call('POST', `/api/loads/${a.id}/contact`, {})).status).toBe(400);
+    expect((await call('POST', `/api/loads/${a.id}/contact`, 'str')).status).toBe(400);
+    const d = (await call('GET', `/api/loads/${a.id}`)).body.load;
+    expect(d.status).toBe('no_email');
+    expect(d.brokerEmail).toBeNull();
+  });
+  it('400s a status other than queued or approved', async () => {
+    const a = await noEmailLoad();
+    expect((await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'ops@acme.example', status: 'sent' })).status).toBe(400);
+    expect((await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'ops@acme.example', status: 'no_email' })).status).toBe(400);
+  });
+  it('404s unknown ids and 409s when the load is not no_email', async () => {
+    expect((await call('POST', '/api/loads/999/contact', { brokerEmail: 'ops@acme.example' })).status).toBe(404);
+    const q = (await call('POST', '/api/loads', newLoad({ datLoadId: 'Q', status: 'queued', brokerEmail: 'old@acme.example' }))).body.load;
+    const r = await call('POST', `/api/loads/${q.id}/contact`, { brokerEmail: 'new@acme.example' });
+    expect(r.status).toBe(409);
+    expect((await call('GET', `/api/loads/${q.id}`)).body.load.brokerEmail).toBe('old@acme.example');
+    const a = await noEmailLoad();
+    expect((await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'ops@acme.example' })).status).toBe(200);
+    expect((await call('POST', `/api/loads/${a.id}/contact`, { brokerEmail: 'ops@acme.example' })).status).toBe(409);
+  });
+});

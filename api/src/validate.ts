@@ -72,6 +72,21 @@ export function parseNewLoad(body: unknown): Parsed<NewLoad> {
   return errors.length > 0 ? { ok: false, errors } : { ok: true, value: load };
 }
 
+export interface ContactInput { brokerEmail: string; brokerPhone: string | null; status: 'queued' | 'approved' }
+
+/** Unlike a new load, a contact update exists only to set the email, so an unsafe one is rejected (400). */
+export function parseContact(body: unknown): Parsed<ContactInput> {
+  if (!isObj(body)) return { ok: false, errors: ['body must be an object'] };
+  const errors: string[] = [];
+  const email = typeof body.brokerEmail === 'string' ? body.brokerEmail.trim() : '';
+  if (!isValidEmail(email)) errors.push('brokerEmail must be a single plain email address');
+  const status = body.status ?? 'queued';
+  if (status !== 'queued' && status !== 'approved') errors.push("status must be 'queued' or 'approved'");
+  const brokerPhone = str(errors, 'brokerPhone', body.brokerPhone, 60);
+  const value: ContactInput = { brokerEmail: email, brokerPhone, status: status as ContactInput['status'] };
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, value };
+}
+
 export interface EmailInput {
   loadId: number; gmailMessageId: string | null; gmailThreadId: string | null; subject: string; body: string;
   sentAt: string; status: 'sent' | 'failed'; error: string | null;
