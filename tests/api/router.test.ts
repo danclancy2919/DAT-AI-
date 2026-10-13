@@ -94,6 +94,28 @@ describe('loads', () => {
     expect((await call('POST', '/api/loads', newLoad({ size: 'huge' }))).status).toBe(400);
     expect((await call('POST', '/api/loads', 'str')).status).toBe(400);
   });
+  it('rejects whitespace-only required strings', async () => {
+    expect((await call('POST', '/api/loads', newLoad({ datLoadId: '   ' }))).status).toBe(400);
+    expect((await call('POST', '/api/loads', newLoad({ origin: ' ' }))).status).toBe(400);
+  });
+  it('trims datLoadId so padded ids dedupe', async () => {
+    const a = await call('POST', '/api/loads', newLoad({ datLoadId: ' L9 ' }));
+    expect(a.status).toBe(201);
+    expect(a.body.load.datLoadId).toBe('L9');
+    const b = await call('POST', '/api/loads', newLoad({ datLoadId: 'L9' }));
+    expect(b.body.created).toBe(false);
+    expect(b.body.load.id).toBe(a.body.load.id);
+  });
+  it('sanitises an unsafe brokerEmail to null without rejecting the load', async () => {
+    const r = await call('POST', '/api/loads', newLoad({ brokerEmail: 'a@b.com\r\nBcc: x@y.com' }));
+    expect(r.status).toBe(201);
+    expect(r.body.load.brokerEmail).toBeNull();
+  });
+  it('keeps a valid brokerEmail (trimmed)', async () => {
+    const r = await call('POST', '/api/loads', newLoad({ brokerEmail: '  ops@acme.example ' }));
+    expect(r.status).toBe(201);
+    expect(r.body.load.brokerEmail).toBe('ops@acme.example');
+  });
   it('lists with status filter and rejects unknown statuses', async () => {
     await call('POST', '/api/loads', newLoad({ datLoadId: 'A' }));
     await call('POST', '/api/loads', newLoad({ datLoadId: 'B', status: 'no_email' }));
@@ -169,6 +191,12 @@ describe('emails and replies', () => {
     expect(d.load.status).toBe('replied');
     expect(d.replies.length).toBe(1);
     expect((await call('POST', '/api/replies', { ...reply, emailId: 999 })).status).toBe(404);
+  });
+  it('rejects a reply with a whitespace-only fromAddress', async () => {
+    const a = (await call('POST', '/api/loads', newLoad({ status: 'approved' }))).body.load;
+    const email = (await call('POST', '/api/emails', emailBody(a.id))).body;
+    const reply = { emailId: email.id, gmailMessageId: 'r1', fromAddress: '   ', receivedAt: '2026-10-12T14:30:00.000Z', bodyText: 'x', hintRate: null, hintPickup: null };
+    expect((await call('POST', '/api/replies', reply)).status).toBe(400);
   });
 });
 

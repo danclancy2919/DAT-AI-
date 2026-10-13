@@ -1,4 +1,5 @@
 import type { LoadStatus, NewLoad } from '../../shared/types';
+import { isValidEmail } from '../../shared/rules';
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
@@ -11,7 +12,19 @@ function str(errors: string[], name: string, v: unknown, max: number, required =
     return null;
   }
   if (typeof v !== 'string' || v.length > max) { errors.push(`${name} must be text up to ${max} characters`); return null; }
-  return v.trim() === '' && !required ? null : v;
+  const t = v.trim();
+  if (t === '') {
+    if (required) errors.push(`${name} is required`);
+    return null;
+  }
+  return t;
+}
+
+/** Broker email ends up in a To: header, so anything that is not a plain address becomes null (never rejects the load). */
+function cleanEmail(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return isValidEmail(t) ? t : null;
 }
 
 function num(errors: string[], name: string, v: unknown): number | null {
@@ -48,7 +61,7 @@ export function parseNewLoad(body: unknown): Parsed<NewLoad> {
     pickupDate: pickup,
     deadheadMiles: num(errors, 'deadheadMiles', body.deadheadMiles),
     brokerName: str(errors, 'brokerName', body.brokerName, 200),
-    brokerEmail: str(errors, 'brokerEmail', body.brokerEmail, 254),
+    brokerEmail: cleanEmail(body.brokerEmail),
     brokerPhone: str(errors, 'brokerPhone', body.brokerPhone, 60),
     brokerMc: str(errors, 'brokerMc', body.brokerMc, 40),
     creditScore: num(errors, 'creditScore', body.creditScore),
