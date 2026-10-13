@@ -1,0 +1,8 @@
+{
+  "data": {
+    "getLoadDetails": {
+      "resultId": "r-1001",
+      "contact": { "email": "dispatch@acme.example", "phone": "(555) 010-0100" }
+    }
+  }
+}

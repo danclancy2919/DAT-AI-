@@ -1,0 +1,39 @@
+{
+  "data": {
+    "findLoads": {
+      "results": [
+        {
+          "resultId": "r-1001",
+          "postersReferenceId": "REF9",
+          "posterInfo": { "companyName": "Acme Logistics", "credit": { "creditScore": 92, "daysToPay": 28 } },
+          "posterDotIds": { "brokerMcNumber": "123456" },
+          "origin": { "city": "Atlanta", "stateProv": "GA" },
+          "destination": { "city": "Dallas", "stateProv": "TX" },
+          "trip": 800,
+          "deadhead": 20,
+          "rateInfo": { "rate": { "rateUsd": 2400 } },
+          "assetInfo": { "equipmentType": "VAN" },
+          "capacity": { "maximumWeightPounds": 40000, "maximumLengthFeet": 53, "fullPartial": "FULL" },
+          "availability": { "earliestWhen": "2026-10-14T08:00:00Z", "latestWhen": "2026-10-14T18:00:00Z" }
+        },
+        {
+          "resultId": "r-1002",
+          "posterInfo": { "companyName": "Bayside Freight" },
+          "origin": { "city": "Macon", "stateProv": "GA" },
+          "destination": { "city": "Miami", "stateProv": "FL" },
+          "trip": 660,
+          "rateInfo": {},
+          "assetInfo": { "equipmentType": "REEFER" },
+          "capacity": { "fullPartial": "PARTIAL" },
+          "availability": { "earliestWhen": "2026-10-15T08:00:00Z" }
+        },
+        {
+          "resultId": "r-1003",
+          "origin": { "city": "Atlanta", "stateProv": "GA" },
+          "destination": { "city": "Dallas" },
+          "trip": 800
+        }
+      ]
+    }
+  }
+}
