@@ -1,5 +1,4 @@
 import { createApiClient } from '../../../shared/apiClient';
-import { nextDelayMs } from '../../../shared/rules';
 import type { ScannedLoad } from '../../../shared/types';
 import { loadConfig } from '../config';
 import { chromeTokenProvider } from './chromeTokens';
@@ -7,6 +6,7 @@ import { runCycle } from './cycle';
 import { createGmailClient } from './gmail';
 import { chromeStateStore, setPausedFlag } from './localState';
 import { createNotifier } from './notifier';
+import { createScheduler } from './schedule';
 import { buildStatus } from './status';
 import { blankResult, type CycleResult, type DatRead } from './types';
 
@@ -41,17 +41,20 @@ async function readFromDat(refreshSelector: string): Promise<DatRead | null> {
   return reached ? { loads: [...loads.values()], payloadsSeen } : null;
 }
 
-async function scheduleNext(): Promise<void> {
-  const s = await state.get();
-  const minutes = s.settingsCache?.scanIntervalMinutes ?? 5;
-  chrome.alarms.create(SCAN_ALARM, { when: Date.now() + nextDelayMs(minutes, Math.random()) });
-}
+/** One-shot alarm, re-armed at the start AND end of every run, so a worker killed mid-cycle still has a pending alarm. */
+const scheduleNext = createScheduler({
+  getMinutes: async () => (await state.get()).settingsCache?.scanIntervalMinutes,
+  createAlarm: (when) => chrome.alarms.create(SCAN_ALARM, { when }),
+  now: Date.now,
+  rand: Math.random,
+});
 
 async function ensureAlarm(): Promise<void> {
   if (!(await chrome.alarms.get(SCAN_ALARM))) chrome.alarms.create(SCAN_ALARM, { delayInMinutes: 1 });
 }
 
 export async function runScan(): Promise<CycleResult> {
+  await scheduleNext();
   if (running) return blankResult({ skipped: 'already running' });
   running = true;
   try {
@@ -72,7 +75,7 @@ export async function runScan(): Promise<CycleResult> {
     return blankResult({ skipped: 'error', errors: [e instanceof Error ? e.message : String(e)] });
   } finally {
     running = false;
-    void scheduleNext();
+    await scheduleNext();
   }
 }
 
