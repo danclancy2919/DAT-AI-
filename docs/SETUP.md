@@ -68,14 +68,25 @@ On the site → **Settings**: destinations, RPM range, and the rest; fill in you
 5. The Calibrate report is JSON with a `network` part and a `domFallback` part. It lists the raw field names under `sampleRawKeys` only two levels deep, so if a field the map expects (for example `rateInfo.rate.rateUsd`) is not shown, look at the page's network responses in Chrome DevTools (Network tab, filter `graphql`, find the response containing "findLoads") to see the real names.
 
 ## 9. Test everything without touching DAT (recommended before real use)
+
+**Before you start.** The mock load is always Atlanta, GA → Dallas, TX, $2,400 for 800 miles ($3.00/mi), Van, 40,000 lb, 53 ft, Full, pickup 2026-10-14, broker "Mock Logistics" (MC 123456, credit score 90, days-to-pay 28). If your real filters exclude it, it is silently skipped. For the test, temporarily set **Settings** so it matches:
+- Destinations include `TX` (or `Dallas, TX`), or are empty.
+- Min RPM is 3.00 or lower, and max RPM is empty or at least 3.00.
+- Equipment includes Van, or is empty.
+- Size is Any or Full.
+- No pickup-date window, or one that includes 2026-10-14.
+- No broker block, credit, days-to-pay or profit filter that would exclude it.
+
+Write down your real filter values first; you will restore them in step 8. If no match appears, the site's **Matches** page and the popup's **Last result** line (it shows how many loads were read and how many were new) tell you whether the load was read but filtered out.
+
 1. Set `datMatches` in `extension/build.config.json` to `["http://localhost:8765/*"]`, run `npm run build:ext`, reload the extension.
 2. In Options set **DAT refresh button selector** to `#refresh`.
-3. Run `node scripts/serve-mock-dat.mjs your.own.address@gmail.com` and open <http://localhost:8765>.
+3. Run `node scripts/serve-mock-dat.mjs second.mailbox@example.com` and open <http://localhost:8765>. Use the address of a **second mailbox you control and can read** (a different Gmail or another account) as the broker email, not the Gmail account the extension is signed in to.
 4. In the popup click **Scan now**. Expected: a Chrome notification and a phone push; the load appears on the site as **Needs approval**.
-5. On the site click **Send email**, then **Scan now** again. Expected: an email arrives in your own inbox; the load shows **Email sent**.
-6. Reply to that email from your inbox, click **Scan now**. Expected: the reply appears under the load, status **Replied**.
-7. Click **Pause** → scans stop. Switch the site to **Auto** mode and repeat step 4: the email should send by itself.
-8. When done, put `datMatches` back to `["https://one.dat.com/*"]`, rebuild, reload.
+5. On the site click **Send email**, then **Scan now** again. Expected: an email arrives in the second mailbox; the load shows **Email sent**.
+6. Reply to that email **from the second mailbox**, then click **Scan now**. Expected: the reply appears under the load, status **Replied**. A reply sent from the same mailbox the extension is signed in to is deliberately ignored (it counts as your own mail), so if you only have one mailbox, skip this step: steps 4–5 still prove the alert, the approval and the sending (the email arrives in that mailbox).
+7. Click **Pause** → scans stop. Then click **Resume** (the popup button reads "Resume" while paused; nothing is scanned until you do). On the site set **Settings → Sending → Wait between emails to the same broker** to `0` (all mock loads share one broker email and step 5 already emailed it, so the default 60 minutes would block the automatic send), switch the site to **Auto** mode and repeat step 4: the email should send by itself.
+8. When done, put `datMatches` back to `["https://one.dat.com/*"]`, rebuild, reload. On the site restore your real filters, set **Wait between emails to the same broker** back to `60`, and switch **Mode** back to **Review**.
 
 ## Troubleshooting
 | Symptom | Likely cause / fix |
