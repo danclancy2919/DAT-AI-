@@ -41,7 +41,7 @@ node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
 npx wrangler secret put ACCESS_KEY --config api/wrangler.toml
 npm run deploy
 ```
-Paste the random string from the third command when asked for the secret — **this is your access key**; save it. `npm run deploy` prints your site address (like `https://dat-load-monitor.yourname.workers.dev`). Open it and sign in with the access key.
+Paste the random string from the second command when asked for the secret — **this is your access key**; save it. The secret prompt shows no characters while you paste: paste, then press Enter. `wrangler d1 create` or the first `wrangler secret put` may ask whether to create the Worker (`dat-load-monitor`) first: answer yes. `npm run deploy` prints your site address (like `https://dat-load-monitor.yourname.workers.dev`). Open it and sign in with the access key.
 
 ## 5. Build and load the extension
 1. Copy `extension/build.config.example.json` to `extension/build.config.json` and fill in the values below. The example file contains placeholders: replace **every** value. Building with the unedited example stops with a clear error.
@@ -51,7 +51,7 @@ Paste the random string from the third command when asked for the secret — **t
    - `key`: the `key` from step 2
 2. `npm run build:ext`
 3. Chrome → `chrome://extensions` → turn on **Developer mode** → **Load unpacked** → choose the `dist/extension` folder. The extension ID shown must equal your `extensionId`.
-4. Open the extension's **Options**: paste your site address and access key → **Save** → **Test connection** (it should say "Connected").
+4. Open the extension's **Options**: paste your site address into **Dashboard address** and your key into **Access key** → **Save** → **Test connection** (it should say "Connected").
 5. Click the extension icon → **Sign in to Gmail** and approve.
 
 ## 6. Phone alerts
@@ -61,23 +61,28 @@ Install the free **ntfy** app, subscribe to a long random topic name (e.g. `dat-
 On the site → **Settings**: destinations, RPM range, and the rest; fill in your name/company/MC/phone and check the email preview; **Save**. Leave **Mode = Review** until you trust it.
 
 ## 8. Connect to DAT (calibration)
-1. Log in to DAT One in Chrome and open a load search with results. Keep that tab open (the extension reads only that tab).
+1. Log in to DAT One in Chrome and open a load search with results. Keep that tab open (the extension reads every open DAT tab, so one search tab is enough).
 2. Click the extension icon → **Calibrate**. You get a report: how many DAT responses were captured, how many loads were recognized, and which fields (`rate`, `miles`, `brokerMc`, `brokerEmail` …) were found.
-3. If loads are recognized and `rate`/`miles` are found: you are done. Note that `brokerEmail` appears only for loads whose details DAT has loaded (for example when you open the load); loads without an email show as **No email — call** on the site.
+3. If loads are recognized and `rate`/`miles` are found: you are done. Note that `brokerEmail` appears only for loads whose details DAT has loaded (for example when you open the load); loads without an email show as **No email — call** on the site (see "No email — call" below: the extension picks the email up later by itself).
 4. If nothing or few fields are recognized: copy the Calibrate report (it lists the raw field names under `sampleRawKeys`) and edit `extension/src/content/fieldMap.ts` so the lists contain DAT's real names; then `npm run build:ext` and click **Reload** on the extension in `chrome://extensions`, and reload the DAT tab.
-5. The Calibrate report is JSON with a `network` part and a `domFallback` part. It lists the raw field names under `sampleRawKeys` only two levels deep, so if a field the map expects (for example `rateInfo.rate.rateUsd`) is not shown, look at the page's network responses in Chrome DevTools (Network tab, filter `graphql`, find the response containing "findLoads") to see the real names.
+5. The Calibrate report is JSON with a `network` part and a `domFallback` part. It lists the raw field names under `sampleRawKeys` down to four levels deep (for example `rateInfo.rate.rateUsd`, at most 300 names), so if a field the map expects (for example `rateInfo.rate.rateUsd`) is not shown, look at the page's network responses in Chrome DevTools (Network tab, filter `graphql`, find the response containing "findLoads") to see the real names.
+6. **Check that load IDs are stable.** Run **Calibrate** twice a few minutes apart on the same search and compare the `datLoadId` (and the raw `resultId`) of the same load in both reports. They must be the same. If DAT issues new IDs on every search, the same load would be alerted (and, in Auto mode, emailed) again and again: stay in Review mode and adjust the `id` list in `extension/src/content/fieldMap.ts` to a field that stays the same.
+
+**How Auto mode behaves.** In Auto mode a match is emailed in the same scan that finds it. A match the extension cannot send right away (quiet hours, the daily email cap, the wait between emails to the same broker, Gmail sign-in expired, or paused) is not sent later by itself: it is left on the site as **Needs approval**, and goes out only if you click **Send email**.
+
+**No email — call.** Many DAT search results do not include the broker's email; DAT sends it only with a load's details. When DAT later shows the broker's contact (for example when you open the load, or the load's `mailto:` link is on the page), the extension picks the email up on a later scan, sends a **Broker email found** alert and moves the load to **Needs approval** (in Auto mode it emails the broker in that scan). Until then, call the broker.
 
 ## 9. Test everything without touching DAT (recommended before real use)
 
-**Before you start.** The mock load is always Atlanta, GA → Dallas, TX, 800 miles, $2,400 ($3.00/mi), 20 miles deadhead, Van, 40,000 lb, 53 ft, Full, pickup 2026-10-14, broker "Mock Logistics" (MC 123456, credit score 90, days-to-pay 28). If your real Settings exclude it, it is silently skipped, and quiet hours or a low daily cap silently block the emails. **Easiest: write down your current Settings values (or take a screenshot), then clear or relax every filter on the Settings page for the test.** If you would rather keep some, make sure each of these lets the mock load through:
+**Before you start.** The mock load is always Atlanta, GA → Dallas, TX, 800 miles, $2,400 ($3.00/mi), 20 miles deadhead, Van, 40,000 lb, 53 ft, Full, pickup tomorrow's date (set when the mock starts), broker "Mock Logistics" (MC 123456, credit score 90, days-to-pay 28). If your real Settings exclude it, it is silently skipped, and quiet hours or a low daily cap silently block the emails. **Easiest: write down your current Settings values (or take a screenshot), then clear or relax every filter on the Settings page for the test.** If you would rather keep some, make sure each of these lets the mock load through:
 - **Origins** are empty or include `GA` / `Atlanta, GA`, and **Destinations** are empty or include `TX` / `Dallas, TX`.
 - **Max deadhead** is empty or at least 20.
 - **Min RPM** is 3.00 or lower, and **Max RPM** is empty or at least 3.00. **Min total rate** is empty or at most 2400.
-- **Min net profit** is empty (or your cost per mile leaves 800 miles at $2,400 above it).
+- **Min net profit per load** is empty, or your **cost per mile** leaves $2,400 minus (800 loaded + 20 deadhead miles) × cost per mile above it. Net profit counts loaded plus deadhead miles, and if **My cost per mile** is empty, a **Min net profit** setting makes every load fail.
 - **Equipment** includes Van, or is empty. **Size** is Any or Full.
 - **Max weight** is empty or at least 40000, and **Max length** is empty or at least 53.
-- No pickup-date window, or one that includes 2026-10-14.
-- No broker block, **min credit score** or **max days to pay** setting that would exclude it.
+- No pickup-date window, or one that includes tomorrow's date.
+- No **Do-not-use list** entry (Mock Logistics, MC 123456 or the broker email), **Min credit score** or **Max days to pay** setting that would exclude it.
 - **Mode** is **Review** (steps 4–5 need Needs approval, then Send email; Auto is switched on only in step 7).
 - **Only scan between** (active hours) is off, **Quiet hours** are off, and **Max emails per day** is high enough (for example 50).
 
@@ -96,12 +101,14 @@ If no match appears, look at the popup's **Last result** line:
 7. Click **Pause** → scans stop. To check: while paused, click **Scan now**; the popup's **Last result** shows "skipped (paused)". Then click **Resume** (the popup button reads "Resume" while paused; nothing is scanned until you do). On the site set **Settings → Sending → Wait between emails to the same broker** to `0` (all mock loads share one broker email and step 5 already emailed it, so the default 60 minutes would block the automatic send), switch the site to **Auto** mode and repeat step 4: the email should send by itself.
 8. When done, undo every temporary change by restoring the values you wrote down: on the site, your **Mode** (Review is recommended), **Wait between emails to the same broker** (default 60), all your filters, active hours, quiet hours and **Max emails per day**; in the extension's Options, clear **DAT refresh button selector** and click **Save**; and put `datMatches` back to `["https://one.dat.com/*"]`, run `npm run build:ext`, and click **Reload** on the extension in `chrome://extensions`.
 
+The self-test loads (mock-1, mock-2, …) stay in the site's Loads list afterwards; click **Skip** on any that still show buttons to clear them.
+
 ## Troubleshooting
 | Symptom | Likely cause / fix |
 |---|---|
-| Popup says "Not configured" | Fill in Options (site address + access key). |
+| Popup says "Not configured" | Fill in Options (**Dashboard address** + **Access key**). |
 | "Needs sign-in" | Click **Sign in to Gmail** (this is needed about weekly in Testing mode). |
 | Nothing found on DAT | Is a search with results open in a tab? Reload that tab after installing/reloading the extension. Run **Calibrate**. |
-| Many loads say "No email — call" | DAT only includes the broker's email when a load's details are fetched. Open the load in DAT, or call the broker. |
+| Many loads say "No email — call" | DAT only includes the broker's email when a load's details are fetched. Open the load in DAT (the extension then picks the email up on a later scan and alerts "Broker email found"), or call the broker. |
 | Phone gets no push | Topic on the site must exactly match the one you subscribed to in the ntfy app. |
 | "Test connection" fails | Check the site address (https, no path) and access key; the address must match `apiOrigin` used when you built the extension. |
