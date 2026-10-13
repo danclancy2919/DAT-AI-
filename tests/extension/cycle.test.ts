@@ -454,7 +454,7 @@ describe('send safety (fix round 1)', () => {
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(1);
     expect(t.state.current().paused).toBe(true);
-    expect(await status(t, 2)).toBe('approved');
+    expect(await status(t, 2)).toBe('queued'); // demoted: an auto load not sent in its cycle waits for approval
   });
 
   it('flags an unconfirmed Gmail failure, but not a definitive rejection, for the Sent folder', async () => {
