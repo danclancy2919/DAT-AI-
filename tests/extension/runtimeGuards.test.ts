@@ -81,6 +81,7 @@ describe('page hook', () => {
     delete (window as any).__datMonitorHooked;
     window.fetch = vi.fn(async () => res) as any;
     const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    // @ts-expect-error hook.ts is a plain page script with no exports; importing it runs it
     await import('../../extension/src/content/hook');
     return post;
   }
