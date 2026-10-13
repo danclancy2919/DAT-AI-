@@ -28,7 +28,11 @@ export class LoadCollector {
   ingestDetails(payload: unknown, nowMs: number): number {
     this.payloadsSeen++;
     const found = extractContacts(payload);
-    for (const c of found) this.contacts.set(c.id, { email: c.email, phone: c.phone, at: nowMs });
+    for (const c of found) {
+      // field by field: a later response without a (valid) email or phone never erases one seen earlier
+      const prev = this.contacts.get(c.id);
+      this.contacts.set(c.id, { email: c.email ?? prev?.email ?? null, phone: c.phone ?? prev?.phone ?? null, at: nowMs });
+    }
     return found.length;
   }
 

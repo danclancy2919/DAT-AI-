@@ -22,9 +22,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (loads.length === 0) loads = parseDomRows(document, DOM_SELECTORS);
     sendResponse({ loads, payloadsSeen: collector.payloadsSeen });
   } else if (msg?.type === 'REFRESH') {
-    const el = typeof msg.selector === 'string' && msg.selector ? document.querySelector<HTMLElement>(msg.selector) : null;
-    el?.click();
-    sendResponse({ clicked: el !== null });
+    try {
+      const el = typeof msg.selector === 'string' && msg.selector ? document.querySelector<HTMLElement>(msg.selector) : null;
+      el?.click();
+      sendResponse({ clicked: el !== null });
+    } catch (e) {
+      // e.g. an invalid CSS selector in Options: answer anyway so the background is not left waiting
+      sendResponse({ clicked: false, error: e instanceof Error ? e.message : String(e) });
+    }
   } else if (msg?.type === 'CALIBRATE') {
     const domLoads = parseDomRows(document, DOM_SELECTORS);
     const network = collector.report(Date.now());

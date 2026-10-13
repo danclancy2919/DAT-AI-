@@ -65,3 +65,12 @@ describe('buildManifest validation is strict', () => {
     expect(() => buildManifest(base, { ...cfg, datMatches: [entry] })).not.toThrow();
   });
 });
+
+describe('buildManifest key check (final fix)', () => {
+  it('rejects a key that is not base64, such as the example placeholder', () => {
+    const example = JSON.parse(readFileSync('extension/build.config.example.json', 'utf8'));
+    expect(() => buildManifest(base, { ...cfg, key: example.key })).toThrow(/key/);
+    expect(() => buildManifest(base, { ...cfg, key: 'abc def' })).toThrow(/key/);
+    expect(buildManifest(base, { ...cfg, key: 'MIIBIjANBgkq+/w==' }).key).toBe('MIIBIjANBgkq+/w==');
+  });
+});

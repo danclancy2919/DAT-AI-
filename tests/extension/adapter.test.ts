@@ -113,3 +113,27 @@ describe('calibrationReport', () => {
     expect(calibrationReport([], 0)).toMatchObject({ loadCount: 0, sample: null, sampleRawKeys: [] });
   });
 });
+
+describe('final fix: calibration depth and rate 0', () => {
+  it('lists raw keys down to four levels, de-duplicated', () => {
+    const loads = extractLoadsFromPayload(fixture('dat-find-loads.json'));
+    const keys = calibrationReport(loads, 1).sampleRawKeys;
+    expect(keys).toEqual(expect.arrayContaining(['rateInfo.rate.rateUsd', 'posterInfo.credit.creditScore', 'posterInfo.credit', 'capacity.fullPartial']));
+    expect(new Set(keys).size).toBe(keys.length);
+    const deep = { resultId: 'd', origin: 'Atlanta, GA', destination: 'Dallas, TX', a: { b: { c: { d: { e: 1 } } } } };
+    const dk = calibrationReport(extractLoadsFromPayload({ results: [{ ...deep, originText: 'Atlanta, GA', destinationText: 'Dallas, TX' }] }), 1).sampleRawKeys;
+    expect(dk).toEqual(expect.arrayContaining(['a', 'a.b', 'a.b.c', 'a.b.c.d']));
+    expect(dk).not.toContain('a.b.c.d.e');
+  });
+  it('caps the key list at 300', () => {
+    const wide: Record<string, unknown> = { resultId: 'w', originText: 'Atlanta, GA', destinationText: 'Dallas, TX' };
+    for (let i = 0; i < 400; i++) wide[`k${i}`] = { x: i };
+    const keys = calibrationReport(extractLoadsFromPayload({ results: [wide] }), 1).sampleRawKeys;
+    expect(keys.length).toBe(300);
+  });
+  it('treats a rate of 0 as no rate', () => {
+    const one = fixture('dat-find-loads.json').data.findLoads.results[0];
+    const [l] = extractLoadsFromPayload({ results: [{ ...one, rateInfo: { rate: { rateUsd: 0 } } }] });
+    expect(l.rate).toBeNull();
+  });
+});

@@ -51,3 +51,20 @@ describe('LoadCollector', () => {
     expect(c.report(T0 + 1)).toMatchObject({ payloadsSeen: 1, loadCount: 3 });
   });
 });
+
+describe('LoadCollector contact merge (final fix)', () => {
+  it('a later details payload without a valid email keeps the earlier email, and vice versa for the phone', () => {
+    const c = new LoadCollector();
+    c.ingestLoads(fixture('dat-find-loads.json'), T0);
+    c.ingestDetails(fixture('dat-load-details.json'), T0 + 1);
+    c.ingestDetails({ getLoadDetails: { resultId: 'r-1001', contact: { email: null, phone: '555-0199' } } }, T0 + 2);
+    let l = c.read(T0 + 3).find((x) => x.datLoadId === 'r-1001')!;
+    expect(l.brokerEmail).toBe('dispatch@acme.example');
+    expect(l.brokerPhone).toBe('555-0199');
+    c.ingestDetails({ getLoadDetails: { resultId: 'r-1001', contact: { email: 'bad@x.com\r\nBcc: y@z.com', phone: '555-0200' } } }, T0 + 4);
+    c.ingestDetails({ getLoadDetails: { resultId: 'r-1001', contact: { email: 'new@acme.example' } } }, T0 + 5);
+    l = c.read(T0 + 6).find((x) => x.datLoadId === 'r-1001')!;
+    expect(l.brokerEmail).toBe('new@acme.example');
+    expect(l.brokerPhone).toBe('555-0200');
+  });
+});

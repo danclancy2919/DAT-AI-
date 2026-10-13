@@ -26,11 +26,14 @@ async function readFromDat(refreshSelector: string): Promise<DatRead | null> {
   let reached = false;
   for (const tab of await datTabs()) {
     if (tab.id === undefined) continue;
-    try {
-      if (refreshSelector) {
+    if (refreshSelector) {
+      // separate from the read below: a failed refresh click must never stop us reading what the tab already has
+      try {
         await chrome.tabs.sendMessage(tab.id, { type: 'REFRESH', selector: refreshSelector });
         await new Promise((r) => setTimeout(r, 4000)); // let DAT's own refresh finish
-      }
+      } catch { /* no content script yet, or the page could not click: read anyway */ }
+    }
+    try {
       const r = (await chrome.tabs.sendMessage(tab.id, { type: 'READ_LOADS' })) as DatRead | undefined;
       if (!r) continue;
       reached = true;
@@ -103,21 +106,26 @@ void ensureAlarm();
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
-    switch (msg?.type) {
-      case 'STATUS': return sendResponse(await popupStatus());
-      case 'SCAN_NOW': return sendResponse(await runScan());
-      case 'SET_PAUSED': {
-        // Write only the dedicated `paused` key: never read-modify-write the whole state, which a running cycle may be updating.
-        const paused = Boolean(msg.paused);
-        await setPausedFlag(paused);
-        return sendResponse({ paused });
+    try {
+      switch (msg?.type) {
+        case 'STATUS': return sendResponse(await popupStatus());
+        case 'SCAN_NOW': return sendResponse(await runScan());
+        case 'SET_PAUSED': {
+          // Write only the dedicated `paused` key: never read-modify-write the whole state, which a running cycle may be updating.
+          const paused = Boolean(msg.paused);
+          await setPausedFlag(paused);
+          return sendResponse({ paused });
+        }
+        case 'SIGN_IN': {
+          try { await chromeTokenProvider.getToken(true); return sendResponse({ ok: true }); }
+          catch (e) { return sendResponse({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
+        }
+        case 'CALIBRATE': return sendResponse(await calibrate());
+        default: return sendResponse({ error: 'unknown message' });
       }
-      case 'SIGN_IN': {
-        try { await chromeTokenProvider.getToken(true); return sendResponse({ ok: true }); }
-        catch (e) { return sendResponse({ ok: false, error: e instanceof Error ? e.message : String(e) }); }
-      }
-      case 'CALIBRATE': return sendResponse(await calibrate());
-      default: return sendResponse({ error: 'unknown message' });
+    } catch (e) {
+      // always answer, so the popup shows the problem instead of waiting forever
+      sendResponse({ error: e instanceof Error ? e.message : String(e) });
     }
   })();
   return true; // keep the channel open for the async response

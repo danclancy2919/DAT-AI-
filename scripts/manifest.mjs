@@ -24,12 +24,16 @@ export function buildManifest(base, cfg) {
   if (typeof cfg.oauthClientId !== 'string' || cfg.oauthClientId.trim() === '') {
     problems.push('oauthClientId is required (see docs/SETUP.md, Google Cloud step)');
   }
+  const hasKey = cfg.key !== undefined && cfg.key !== null && cfg.key !== '';
+  if (hasKey && (typeof cfg.key !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(cfg.key))) {
+    problems.push('key must be the base64 text printed by: node scripts/gen-extension-key.mjs (or leave key out)');
+  }
   if (problems.length > 0) throw new Error(`Invalid extension/build.config.json:\n- ${problems.join('\n- ')}`);
 
   const m = structuredClone(base);
   m.host_permissions = [...new Set([...base.host_permissions, ...cfg.datMatches, `${cfg.apiOrigin}/*`])];
   m.content_scripts = base.content_scripts.map((cs) => ({ ...cs, matches: [...cfg.datMatches] }));
   m.oauth2 = { ...base.oauth2, client_id: cfg.oauthClientId.trim() };
-  if (cfg.key) m.key = cfg.key;
+  if (hasKey) m.key = cfg.key;
   return m;
 }

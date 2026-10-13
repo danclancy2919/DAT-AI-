@@ -105,3 +105,20 @@ describe('validateSettings', () => {
     expect(validateSettings('x', NOW).ok).toBe(false);
   });
 });
+
+describe('template placeholders must be exact (final fix)', () => {
+  const base = () => defaultSettings().template;
+  const errorsFor = (body: string) => {
+    const r = validateSettings({ template: { ...base(), body } }, NOW);
+    return r.ok ? [] : r.errors;
+  };
+  it('rejects padded, punctuated and empty placeholders', () => {
+    expect(errorsFor('Hi { loadId }')).toEqual(['template uses unknown variable { loadId }']);
+    expect(errorsFor('Hi {my-name}')).toEqual(['template uses unknown variable {my-name}']);
+    expect(errorsFor('Hi {}')).toEqual(['template uses unknown variable {}']);
+  });
+  it('reports each distinct bad placeholder once and accepts exact ones', () => {
+    expect(errorsFor('{x} {x} {y} {loadId}')).toEqual(['template uses unknown variable {x}', 'template uses unknown variable {y}']);
+    expect(errorsFor('{myName} {myMC} {loadId}')).toEqual([]);
+  });
+});

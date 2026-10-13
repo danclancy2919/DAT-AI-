@@ -144,9 +144,10 @@ function timeWindow(errors: string[], name: string, v: unknown): TimeWindow | nu
   return { start: w.start, end: w.end };
 }
 
+/** Every {placeholder} whose text is not exactly a known variable ({ loadId }, {my-name} and {} included). */
 function unknownVars(text: string): string[] {
   const bad: string[] = [];
-  for (const m of text.matchAll(/\{(\w+)\}/g)) {
+  for (const m of text.matchAll(/\{([^{}]*)\}/g)) {
     if (!(TEMPLATE_VARS as readonly string[]).includes(m[1]) && !bad.includes(m[1])) bad.push(m[1]);
   }
   return bad;
@@ -159,7 +160,7 @@ function template(errors: string[], v: unknown): { subject: string; body: string
   if (!subject || subject.length > 200) errors.push('template.subject must be 1-200 characters');
   if (/[\r\n]/.test(subject)) errors.push('template.subject must be a single line');
   if (!body.trim() || body.length > 5000) errors.push('template.body must be 1-5000 characters');
-  for (const name of [...unknownVars(subject), ...unknownVars(body)]) {
+  for (const name of new Set([...unknownVars(subject), ...unknownVars(body)])) {
     errors.push(`template uses unknown variable {${name}}`);
   }
   return { subject, body };

@@ -26,8 +26,11 @@ export function nextDelayMs(minutes: number, rand: number): number {
 
 const EMAIL_RE = /^[^\s@,;<>"()\\]+@[^\s@,;<>"()\\]+\.[^\s@,;<>"()\\]+$/;
 
+/** C0 and C1 control characters (NUL, tab, CR/LF, DEL, NEL, ...): never part of an address we will email. */
+const CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/;
+
 export function isValidEmail(s: string | null): s is string {
-  return typeof s === 'string' && s.length <= 254 && EMAIL_RE.test(s);
+  return typeof s === 'string' && s.length <= 254 && !CONTROL_RE.test(s) && EMAIL_RE.test(s);
 }
 
 export type SendDecision =

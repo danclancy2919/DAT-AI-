@@ -108,3 +108,14 @@ describe('filterNew', () => {
     expect(filterNew([a, a, b], new Set(['B'])).map((l) => l.datLoadId)).toEqual(['A']);
   });
 });
+
+describe('isValidEmail control characters (final fix)', () => {
+  it('rejects C0 and C1 control characters anywhere', () => {
+    for (const ch of ['\u0000', '\t', '\u001f', '\u007f', '\u0085', '\u009f']) {
+      expect(isValidEmail(`ops${ch}x@acme.example`)).toBe(false);
+      expect(isValidEmail(`ops@acme.example${ch}`)).toBe(false);
+    }
+    expect(isValidEmail('ops@acme.example')).toBe(true);
+    expect(isValidEmail('élan@acme.example')).toBe(true);
+  });
+});

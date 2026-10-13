@@ -75,6 +75,8 @@ const safeEmail = (v: unknown): string | null => {
   return t !== null && isValidEmail(t) ? t : null;
 };
 
+const noZero = (n: number | null): number | null => (n === 0 ? null : n);
+
 export function normalizeRecord(rec: Rec): ScannedLoad | null {
   const id = toText(pick(rec, FIELD_PATHS.id));
   const origin = readLocation(rec, FIELD_PATHS.origin);
@@ -85,7 +87,7 @@ export function normalizeRecord(rec: Rec): ScannedLoad | null {
     origin,
     destination,
     miles: toNumber(pick(rec, FIELD_PATHS.miles)),
-    rate: toNumber(pick(rec, FIELD_PATHS.rate)),
+    rate: noZero(toNumber(pick(rec, FIELD_PATHS.rate))), // DAT shows 0 for "no rate posted"
     equipment: toText(pick(rec, FIELD_PATHS.equipment)),
     weight: toNumber(pick(rec, FIELD_PATHS.weight)),
     length: toNumber(pick(rec, FIELD_PATHS.length)),
@@ -191,12 +193,28 @@ const REPORT_FIELDS = [
   'brokerName', 'brokerEmail', 'brokerPhone', 'brokerMc', 'creditScore', 'daysToPay',
 ] as const;
 
+const KEY_DEPTH = 4;
+const MAX_KEYS = 300;
+
+/** Dotted paths of a record down to KEY_DEPTH levels (e.g. "rateInfo.rate.rateUsd"), de-duplicated, at most MAX_KEYS. */
+function rawKeyPaths(raw: Rec): string[] {
+  const out = new Set<string>();
+  const walk = (rec: Rec, prefix: string, depth: number): void => {
+    for (const [k, v] of Object.entries(rec)) {
+      if (out.size >= MAX_KEYS) return;
+      const path = prefix ? `${prefix}.${k}` : k;
+      out.add(path);
+      if (depth < KEY_DEPTH && isRec(v)) walk(v, path, depth + 1);
+    }
+  };
+  walk(raw, '', 1);
+  return [...out];
+}
+
 export function calibrationReport(loads: ScannedLoad[], payloadsSeen: number): CalibrationReport {
   const recognized = Object.fromEntries(REPORT_FIELDS.map((f) => [f, loads.filter((l) => l[f] !== null).length]));
   const raw = loads[0]?.raw;
-  const sampleRawKeys = isRec(raw)
-    ? Object.entries(raw).flatMap(([k, v]) => (isRec(v) ? [k, ...Object.keys(v).map((s) => `${k}.${s}`)] : [k]))
-    : [];
+  const sampleRawKeys = isRec(raw) ? rawKeyPaths(raw) : [];
   const first = loads[0];
   const sample = first ? (({ raw: _raw, ...rest }) => rest)(first) : null;
   return { payloadsSeen, loadCount: loads.length, recognized, sampleRawKeys, sample };

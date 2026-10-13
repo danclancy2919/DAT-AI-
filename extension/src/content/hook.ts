@@ -11,12 +11,25 @@
     try { window.postMessage({ __datMonitor: true, url, text }, window.location.origin); } catch { /* never break the page */ }
   };
 
+  /** The URL a fetch went to: the response's own URL, else what the page passed in. */
+  const requestUrl = (res: Response, input: unknown): string => {
+    if (res.url) return res.url;
+    if (typeof input === 'string') return input;
+    if (input instanceof URL) return input.href;
+    if (input instanceof Request) return input.url;
+    return '';
+  };
+
   const origFetch = window.fetch;
   window.fetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
     const res = await origFetch.apply(this, args);
     try {
+      // decide on the URL first: only GraphQL responses are ever cloned and read
+      const url = requestUrl(res, args[0]);
       const type = res.headers.get('content-type') ?? '';
-      if (type.includes('json') || type.includes('graphql')) res.clone().text().then((t) => post(res.url, t)).catch(() => {});
+      if (url.includes('/graphql') && (type.includes('json') || type.includes('graphql'))) {
+        res.clone().text().then((t) => post(url, t)).catch(() => {});
+      }
     } catch { /* ignore */ }
     return res;
   } as typeof fetch;
