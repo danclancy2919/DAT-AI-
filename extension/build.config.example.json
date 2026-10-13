@@ -1,0 +1,6 @@
+{
+  "datMatches": ["https://one.dat.com/*"],
+  "apiOrigin": "https://dat-load-monitor.YOUR-SUBDOMAIN.workers.dev",
+  "oauthClientId": "1234567890-abcdef.apps.googleusercontent.com",
+  "key": "paste the key printed by: node scripts/gen-extension-key.mjs"
+}

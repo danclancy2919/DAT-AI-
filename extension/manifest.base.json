@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "DAT Load Monitor",
+  "version": "0.1.0",
+  "description": "Watches your DAT search for loads that match your filters, alerts you, and emails the broker.",
+  "minimum_chrome_version": "111",
+  "permissions": ["alarms", "storage", "notifications", "identity"],
+  "host_permissions": ["https://gmail.googleapis.com/*", "https://ntfy.sh/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "DAT Load Monitor" },
+  "options_page": "options.html",
+  "icons": { "128": "icon128.png" },
+  "content_scripts": [
+    { "matches": [], "js": ["content-hook.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": [], "js": ["content-relay.js"], "run_at": "document_start" }
+  ],
+  "oauth2": {
+    "client_id": "",
+    "scopes": [
+      "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/gmail.readonly"
+    ]
+  }
+}
