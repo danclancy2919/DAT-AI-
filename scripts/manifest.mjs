@@ -1,12 +1,24 @@
-const API_ORIGIN_RE = /^(https:\/\/[^/\s]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
+// A Chrome match pattern with a concrete host (an optional leading "*." is fine; a bare "*" or <all_urls> is not).
+const DAT_MATCH_RE = /^(https?|\*):\/\/(\*\.)?[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*(:\d+)?\/.*$/;
+
+/** True only for an exact origin: https with a concrete host, or http on localhost / 127.0.0.1. */
+function isValidApiOrigin(value) {
+  if (typeof value !== 'string') return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.origin !== value) return false;
+  if (url.protocol === 'https:') return !url.hostname.includes('*');
+  return url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+}
 
 /** Merge the user's build config into the base manifest. Throws a readable error listing every problem. */
 export function buildManifest(base, cfg) {
   const problems = [];
-  if (!Array.isArray(cfg.datMatches) || cfg.datMatches.length === 0) {
-    problems.push('datMatches must list at least one URL match pattern, e.g. "https://one.dat.com/*"');
+  if (!Array.isArray(cfg.datMatches) || cfg.datMatches.length === 0
+    || !cfg.datMatches.every((m) => typeof m === 'string' && DAT_MATCH_RE.test(m))) {
+    problems.push('datMatches must list at least one URL match pattern with a specific host and a path, e.g. "https://one.dat.com/*"');
   }
-  if (typeof cfg.apiOrigin !== 'string' || !API_ORIGIN_RE.test(cfg.apiOrigin)) {
+  if (!isValidApiOrigin(cfg.apiOrigin)) {
     problems.push('apiOrigin must be https://your-host with no path (or http://localhost:PORT for testing)');
   }
   if (typeof cfg.oauthClientId !== 'string' || cfg.oauthClientId.trim() === '') {

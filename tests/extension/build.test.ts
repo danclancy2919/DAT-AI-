@@ -48,3 +48,20 @@ describe('makeIcon', () => {
     expect(inflateSync(png.subarray(41, 41 + idatLen)).length).toBe(128 * (1 + 128 * 3));
   });
 });
+
+describe('buildManifest validation is strict', () => {
+  const badOrigins = ['https://*', 'https://x.dev?q=1', 'https://x.dev#f', 'https://u@x.dev', 'https://x.dev:abc', 'https://x.dev/'];
+  it.each(badOrigins)('rejects apiOrigin %s', (apiOrigin) => {
+    expect(() => buildManifest(base, { ...cfg, apiOrigin })).toThrow(/apiOrigin/);
+  });
+  it.each(['https://dat.example.workers.dev', 'http://localhost:8787'])('accepts apiOrigin %s', (apiOrigin) => {
+    expect(() => buildManifest(base, { ...cfg, apiOrigin })).not.toThrow();
+  });
+  it.each(['<all_urls>', '*://*/*', 'https://one.dat.com', 42])('rejects datMatches entry %s', (entry) => {
+    expect(() => buildManifest(base, { ...cfg, datMatches: [entry as any] })).toThrow(/datMatches/);
+    expect(() => buildManifest(base, { ...cfg, datMatches: ['https://one.dat.com/*', entry as any] })).toThrow(/datMatches/);
+  });
+  it.each(['https://one.dat.com/*', 'https://*.dat.com/*', 'http://localhost:8765/*'])('accepts datMatches entry %s', (entry) => {
+    expect(() => buildManifest(base, { ...cfg, datMatches: [entry] })).not.toThrow();
+  });
+});
