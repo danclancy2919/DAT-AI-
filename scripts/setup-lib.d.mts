@@ -18,7 +18,31 @@ export function buildSummary(state: {
   profileName?: string;
   extensionDir?: string;
   showSecret?: unknown;
+  stateFile?: string;
 }): string;
 export function findD1DatabaseByName(text: string, name: string): string | null;
 export function isWhoamiSignedIn(text: string): boolean;
 export function extensionIdFromKey(key: string): string | null;
+export class StepError extends Error {}
+export class InputEndedError extends StepError {}
+export class InterruptedError extends Error {}
+export function parseSetupArgs(argv: string[], env?: Record<string, string | undefined>): {
+  dryRun: boolean; skipDeploy: boolean; showKey: boolean;
+  oauthClientId: string | null; datMatch: string | null; stateFile: string | null;
+};
+export function applyOauthOverride(state: { oauthClientId?: string; done: Record<string, boolean> }, id: string): boolean;
+export function validateDatMatch(pattern: string): boolean;
+export function normalizeSiteOrigin(input: string): string | null;
+export function secretListHas(text: string, name: string): boolean | null;
+export function explainWranglerFailure(output: string): string | null;
+export function describeVerifyFailure(last: { status?: number; body?: string; error?: string }): string;
+export function reconcileDatabase(tomlText: string, stateId?: string | null):
+  { action: 'ok' | 'restore'; id: string } | { action: 'create' } | { action: 'conflict'; tomlId: string; stateId: string };
+export function resolveAccessKey(deps: {
+  listSecrets: () => string | null;
+  verifyKey: (key: string) => Promise<{ ok: boolean; detail?: string }>;
+  ask: (question: string) => Promise<string>;
+  say: (line: string) => void;
+  generate: () => string;
+}): Promise<{ key: string; existing: boolean; rotated: boolean }>;
+export function createAsk(io: { createInterface: (opts: any) => any; input: unknown; output: unknown }): (question: string) => Promise<string>;

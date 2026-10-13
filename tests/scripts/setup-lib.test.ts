@@ -176,10 +176,20 @@ describe('buildSummary', () => {
   });
   it('contains the instructions the user needs', () => {
     const t = buildSummary(state);
-    for (const s of [state.extensionId, state.workerUrl, state.ntfyTopic, 'dist/extension', 'chrome://extensions', 'Developer mode',
+    for (const s of [state.extensionId, state.workerUrl, 'dist/extension', 'chrome://extensions', 'Developer mode',
       'Load unpacked', 'Sign in to Gmail', 'ntfy', 'Review', 'SETUP.md', 'section 8', 'section 9', '7 days']) {
       expect(t).toContain(s);
     }
+  });
+  it('shows the ntfy topic only the first time (with the key), not on re-runs', () => {
+    expect(buildSummary({ ...state, showSecret: true })).toContain(state.ntfyTopic);
+    expect(buildSummary(state)).not.toContain(state.ntfyTopic);
+  });
+  it('tells the user to back up .local and build.config.json together', () => {
+    expect(buildSummary(state)).toMatch(/back up[\s\S]*\.local[\s\S]*build\.config\.json/i);
+  });
+  it('names a custom state file', () => {
+    expect(buildSummary({ ...state, stateFile: 'x/state.json' })).toContain('x/state.json');
   });
   it('warns when the name is blank', () => {
     expect(buildSummary({ ...state, profileName: '' })).toMatch(/name.*blank|blank.*name/i);
@@ -197,6 +207,20 @@ describe('findD1DatabaseByName', () => {
   it.each([['missing name', list, 'nope'], ['empty', '', 'dat-monitor'], ['not json', 'oops', 'dat-monitor'], ['not an array', '{}', 'dat-monitor']])('null: %s', (_n, text, name) => {
     expect(findD1DatabaseByName(text, name)).toBeNull();
   });
+});
+
+describe('isWhoamiSignedIn (realistic output)', () => {
+  const signedIn = [
+    "Getting User settings...\nYou are logged in with an OAuth Token, associated with the email jane@example.com.\n| Account Name | Account ID |\n| Jane's Account | 0123456789abcdef0123456789abcdef |",
+    'You are logged in with an User API Token. Unable to retrieve email for this user.',
+  ];
+  const signedOut = [
+    'Getting User settings...\nYou are not authenticated. Please run `wrangler login`.',
+    'You are not authenticated. If you do not have an account, create an account at https://dash.cloudflare.com/sign-up, then run wrangler login to sign in. Account login is required.',
+    'Not logged in.',
+  ];
+  it.each(signedIn)('signed in: %s', (s) => expect(isWhoamiSignedIn(s)).toBe(true));
+  it.each(signedOut)('signed out: %s', (s) => expect(isWhoamiSignedIn(s)).toBe(false));
 });
 
 describe('isWhoamiSignedIn', () => {
