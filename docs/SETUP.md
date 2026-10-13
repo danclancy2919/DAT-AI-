@@ -1,5 +1,22 @@
 # DAT Load Monitor — Setup
 
+## Quick setup (automated)
+
+```bash
+npm install
+npm run setup
+```
+
+The script does the typing for you: it makes the extension key, creates the database, deploys the site, sets the access key, builds the extension and saves your details. It stops and asks you to do only the parts nobody can do for you:
+- **Sign in to Cloudflare** in the browser window it opens (a free account is enough).
+- **Create the Google sign-in client** (it prints the exact steps, section 3 below) and paste the Client ID back.
+- **Load the unpacked extension** in Chrome (`chrome://extensions` → Developer mode → Load unpacked → `dist/extension`) and paste the dashboard address and access key into its Options (the script prints both at the end).
+- **Click Sign in to Gmail** in the extension popup.
+
+It is safe to run again: progress is saved in `.local/setup-state.json` (which holds your access key, so keep it private) and finished steps are skipped, so after a problem fix it and re-run `npm run setup`. To preview without changing anything, run `npm run setup -- --dry-run`. Other options: `--skip-deploy` (do everything except deploy and the access key) and `--oauth-client-id <id>` (skip the Client ID question).
+
+The manual steps below remain as the fallback and as the explanation of what the script does. Sections 8 (DAT calibration) and 9 (self-test with the mock DAT page) are still done by hand after the script finishes.
+
 You will set up four things: a Google sign-in for Gmail, the website (on Cloudflare), the Chrome extension, and phone alerts (ntfy). Allow about 45 minutes the first time.
 
 > **Read this first.** Automated reading of DAT and auto-emailing brokers may break DAT's terms of service and could get your DAT account flagged. Start in **Review mode** (the default): you approve every email yourself. Keep the scan interval at 5 minutes or slower. Use at your own risk.
