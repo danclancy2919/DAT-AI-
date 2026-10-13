@@ -13,7 +13,21 @@ The script does the typing for you: it makes the extension key, creates the data
 - **Load the unpacked extension** in Chrome (`chrome://extensions` → Developer mode → Load unpacked → `dist/extension`) and paste the dashboard address and access key into its Options (the script prints both at the end).
 - **Click Sign in to Gmail** in the extension popup.
 
-It is safe to run again: progress is saved in `.local/setup-state.json` (which holds your access key, so keep it private) and finished steps are skipped, so after a problem fix it and re-run `npm run setup`. To preview without changing anything, run `npm run setup -- --dry-run`. Other options: `--skip-deploy` (do everything except deploy and the access key) and `--oauth-client-id <id>` (skip the Client ID question).
+It is safe to run again: progress is saved in `.local/setup-state.json` (which holds your access key, so keep it private) and finished steps are skipped, so after a problem fix it and re-run `npm run setup`. **Never delete that file** (or `extension/build.config.json`): they hold your access key and the permanent extension key. Both are kept out of git on purpose, so **back them up together** (copy `.local/` and `extension/build.config.json` to a safe place). If one gets damaged, repair it in a text editor or restore it from your backup.
+
+To preview without changing anything, run `npm run setup -- --dry-run` (the `--` matters: without it npm swallows the flag, although the script also recognises that case). Options:
+- `--skip-deploy`: do everything except deploy and the access key. On a first run this also skips steps 8 and 9, because they need the deployed site; run `npm run setup` again without it to finish.
+- `--oauth-client-id <id>`: give the Google Client ID up front. A different id than the saved one re-runs the Client ID and build steps.
+- `--dat-match <pattern>`: the DAT address the extension watches. By default the build uses the real DAT address `https://one.dat.com/*` (overwriting whatever the config had, with a note); use this for the mock-page self-test, e.g. `--dat-match "http://localhost:8765/*"`.
+- `--show-key`: print the saved access key and exit (keep it private).
+- `--state-file <path>`: keep the progress file somewhere else.
+
+What it changes on your computer: it writes `extension/build.config.json`, `.local/setup-state.json` and the database id in `api/wrangler.toml` (a tracked file, so `git status` shows that edit). The access key is stored on Cloudflare as a secret; if the site already has one, the script never replaces it silently: you either paste the existing key or type `ROTATE` for a new one (which logs the dashboard out until you paste the new key into the extension Options).
+
+If a step stops with a Cloudflare message, the script explains the three common first-time problems:
+- **No workers.dev address yet**: open <https://dash.cloudflare.com> → **Workers & Pages** once, choose a subdomain, then re-run.
+- **Email address not verified**: click the link in Cloudflare's verification email (or request a new one from your profile), then re-run.
+- **Several Cloudflare accounts**: set the `CLOUDFLARE_ACCOUNT_ID` environment variable to the account you want (its Account ID is shown in the dashboard), then re-run.
 
 The manual steps below remain as the fallback and as the explanation of what the script does. Sections 8 (DAT calibration) and 9 (self-test with the mock DAT page) are still done by hand after the script finishes.
 
