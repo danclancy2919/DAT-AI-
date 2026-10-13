@@ -20,7 +20,7 @@ async function datTabs(): Promise<chrome.tabs.Tab[]> {
 }
 
 /** Ask each open DAT tab's content script for what it has captured. null = no tab answered. */
-async function readFromDat(refreshSelector: string): Promise<DatRead | null> {
+export async function readFromDat(refreshSelector: string): Promise<DatRead | null> {
   const loads = new Map<string, ScannedLoad>();
   let payloadsSeen = 0;
   let reached = false;
