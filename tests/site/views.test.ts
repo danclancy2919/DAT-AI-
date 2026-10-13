@@ -20,10 +20,10 @@ describe('renderLoadCard', () => {
     expect(card.querySelector('a')!.getAttribute('href')).toBe('#/load/7');
   });
 
-  it('offers Send/Skip for queued, Retry for failed, nothing for sent', () => {
+  it('offers Send/Skip for queued, only Skip for failed, nothing for sent', () => {
     const labels = (s: StoredLoad) => [...renderLoadCard(s).querySelectorAll('button')].map((b) => b.textContent);
     expect(labels(stored({ status: 'queued' }))).toEqual(['Send email', 'Skip']);
-    expect(labels(stored({ status: 'failed' }))).toEqual(['Retry', 'Skip']);
+    expect(labels(stored({ status: 'failed' }))).toEqual(['Skip']);
     expect(labels(stored({ status: 'sent' }))).toEqual([]);
   });
 
@@ -77,5 +77,53 @@ describe('renderLoadDetail', () => {
     expect(el.textContent).toContain('Gmail said no');
     expect(el.textContent).toContain('No replies yet');
     expect(renderLoadDetail({ load: stored(), emails: [], replies: [] }).textContent).toContain('No email sent yet');
+  });
+});
+
+describe('Retry safety (final fix I2)', () => {
+  const failedEmail = (error: string) => ({
+    id: 1, loadId: 7, gmailMessageId: null, gmailThreadId: null, subject: 's', body: 'b',
+    sentAt: '2026-10-12T15:00:00.000Z', status: 'failed' as const, error,
+  });
+  const retryButton = (el: HTMLElement) => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Retry');
+
+  it('a failed card has no Retry button, only Skip and a hint to open it', () => {
+    const card = renderLoadCard(stored({ status: 'failed' }), { onApprove: vi.fn(), onSkip: vi.fn() });
+    expect(retryButton(card)).toBeUndefined();
+    expect(card.textContent).toContain('Failed — open it to see why before retrying');
+    expect(card.querySelector('.muted')?.textContent).toBe('Failed — open it to see why before retrying');
+  });
+
+  it('detail Retry after a possibly-delivered email asks first and sends only when confirmed', () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    try {
+      const onApprove = vi.fn();
+      const detail: LoadDetail = { load: stored({ status: 'failed' }), emails: [failedEmail('Not confirmed — Gmail may have delivered it. Check your Gmail Sent folder before retrying.')], replies: [] };
+      const el = renderLoadDetail(detail, { onApprove });
+      retryButton(el)!.click();
+      expect(confirm).toHaveBeenCalledWith('Gmail may already have delivered this email. Check your Sent folder. Send it again?');
+      expect(onApprove).not.toHaveBeenCalled();
+      confirm.mockReturnValue(true);
+      retryButton(el)!.click();
+      expect(onApprove).toHaveBeenCalledTimes(1);
+      expect(onApprove).toHaveBeenCalledWith(detail.load);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a plain failure retries without asking', () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    try {
+      const onApprove = vi.fn();
+      const el = renderLoadDetail({ load: stored({ status: 'failed' }), emails: [failedEmail('Gmail API 403: quota')], replies: [] }, { onApprove });
+      retryButton(el)!.click();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(onApprove).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

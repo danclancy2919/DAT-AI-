@@ -22,6 +22,7 @@ const api = createApiClient({
 });
 
 function showLogin(message = ''): void {
+  routeTo = null; // no page to route while the login form is showing
   const input = h('input', { type: 'password', name: 'key', autocomplete: 'current-password', placeholder: 'Access key', required: true });
   const error = h('p', { class: 'error-text' }, message);
   const form = h('form', { class: 'login' },
@@ -49,7 +50,7 @@ async function start(): Promise<void> {
     status, page);
   void mountStatusBar(status, api);
 
-  const route = () => {
+  routeTo = () => {
     const hash = location.hash || '#/matches';
     const m = /^#\/load\/(\d+)$/.exec(hash);
     if (m) void mountDetail(page, api, Number(m[1]));
@@ -57,8 +58,15 @@ async function start(): Promise<void> {
     else if (hash === '#/log') void mountLog(page, api);
     else void mountMatches(page, api);
   };
-  window.addEventListener('hashchange', route);
-  route();
+  if (!hashListening) {
+    // registered once: signing out and back in only swaps the page the listener renders into
+    hashListening = true;
+    window.addEventListener('hashchange', () => routeTo?.());
+  }
+  routeTo();
 }
+
+let routeTo: (() => void) | null = null;
+let hashListening = false;
 
 void start();

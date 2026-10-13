@@ -21,11 +21,21 @@ function brokerLine(l: StoredLoad): string {
   ].filter(Boolean).join(' · ');
 }
 
-function actionButtons(load: StoredLoad, actions: LoadActions): Child[] {
-  const canApprove = load.status === 'queued' || load.status === 'failed';
+const RESEND_QUESTION = 'Gmail may already have delivered this email. Check your Sent folder. Send it again?';
+
+/**
+ * Buttons for a load. Retry is offered only where the reason for the failure is shown (the detail page), and when
+ * that reason says Gmail may have delivered the email anyway, Retry asks before sending it again.
+ */
+function actionButtons(load: StoredLoad, actions: LoadActions, retry: false | { confirmFirst: boolean }): Child[] {
+  const canApprove = load.status === 'queued' || (load.status === 'failed' && retry !== false);
   const canSkip = ['found', 'queued', 'approved', 'failed'].includes(load.status);
+  const approve = () => {
+    if (load.status === 'failed' && retry !== false && retry.confirmFirst && !window.confirm(RESEND_QUESTION)) return;
+    actions.onApprove?.(load);
+  };
   return [
-    canApprove && h('button', { class: 'btn primary', type: 'button', onclick: () => actions.onApprove?.(load) }, load.status === 'failed' ? 'Retry' : 'Send email'),
+    canApprove && h('button', { class: 'btn primary', type: 'button', onclick: approve }, load.status === 'failed' ? 'Retry' : 'Send email'),
     canSkip && h('button', { class: 'btn', type: 'button', onclick: () => actions.onSkip?.(load) }, 'Skip'),
   ];
 }
@@ -42,11 +52,13 @@ export function renderLoadCard(load: StoredLoad, actions: LoadActions = {}): HTM
       fact('Equipment', load.equipment ?? '—'),
       fact('Pickup', load.pickupDate ?? '—')),
     h('div', { class: 'broker' }, brokerLine(load)),
-    h('div', { class: 'row-actions' }, ...actionButtons(load, actions)));
+    load.status === 'failed' && h('p', { class: 'muted' }, 'Failed — open it to see why before retrying'),
+    h('div', { class: 'row-actions' }, ...actionButtons(load, actions, false)));
 }
 
 export function renderLoadDetail(detail: LoadDetail, actions: LoadActions = {}): HTMLElement {
   const { load, emails, replies } = detail;
+  const mayHaveBeenDelivered = (emails[emails.length - 1]?.error ?? '').includes('Sent folder');
   const emailBlocks = emails.length === 0
     ? [h('p', { class: 'muted' }, 'No email sent yet.')]
     : emails.map((e) => h('section', { class: 'email' },
@@ -80,7 +92,7 @@ export function renderLoadDetail(detail: LoadDetail, actions: LoadActions = {}):
     h('h3', {}, 'Broker'),
     h('div', { class: 'broker' }, brokerLine(load)),
     h('div', { class: 'broker' }, `Email: ${load.brokerEmail ?? '—'} · Phone: ${load.brokerPhone ?? '—'}`),
-    h('div', { class: 'row-actions' }, ...actionButtons(load, actions)),
+    h('div', { class: 'row-actions' }, ...actionButtons(load, actions, { confirmFirst: mayHaveBeenDelivered })),
     h('h3', {}, 'Emails'), ...emailBlocks,
     h('h3', {}, 'Replies'), ...replyBlocks);
 }
