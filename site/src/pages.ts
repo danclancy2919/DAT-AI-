@@ -50,10 +50,21 @@ export async function mountMatches(root: HTMLElement, api: ApiClient): Promise<v
 
 export async function mountDetail(root: HTMLElement, api: ApiClient, id: number): Promise<void> {
   root.replaceChildren(h('p', { class: 'muted' }, 'Loading…'));
+  let actionError: HTMLElement | null = null;
   const draw = async () => {
     try {
       const detail = await api.getLoad(id);
-      const act = (fn: (id: number) => Promise<unknown>) => async () => { await fn(id); await draw(); };
+      actionError = null;
+      // On failure keep the rendered load and show the error above it (at most one box); on success redraw.
+      const act = (fn: (id: number) => Promise<unknown>) => async () => {
+        try { await fn(id); } catch (e) {
+          actionError?.remove();
+          actionError = errorBox(e);
+          root.prepend(actionError);
+          return;
+        }
+        await draw();
+      };
       root.replaceChildren(renderLoadDetail(detail, { onApprove: act((i) => api.approve(i)), onSkip: act((i) => api.skip(i)) }));
     } catch (e) {
       root.replaceChildren(errorBox(e));
