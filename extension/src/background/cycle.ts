@@ -5,7 +5,7 @@ import { parseLocation } from '../../../shared/location';
 import { matchLoad } from '../../../shared/matcher';
 import { decideSend, filterNew, isActiveNow, isValidEmail } from '../../../shared/rules';
 import { renderEmail } from '../../../shared/template';
-import { GmailAuthError, type GmailClient } from './gmail';
+import { GmailApiError, GmailAuthError, type GmailClient } from './gmail';
 import { healthAlerts } from './health';
 import { extractHints } from './hints';
 import { trimTail, type LocalState, type LocalStateStore, type OutboxItem } from './localState';
@@ -54,27 +54,45 @@ function matchNotification(l: StoredLoad): AppNotification {
   return { title: `Load match: ${l.origin} to ${l.destination}`, message: parts.join(' | '), path: `#/load/${l.id}` };
 }
 
-/** Record an email with the API; if the API is unreachable keep it in the outbox so it is never lost or re-sent. */
-async function recordEmail(deps: CycleDeps, state: LocalState, result: CycleResult, payload: Omit<EmailRecord, 'id'>): Promise<void> {
+/** Save the cycle's state, keeping a Pause the popup wrote while the cycle was running. */
+async function persist(deps: CycleDeps, state: LocalState): Promise<void> {
+  const cur = await deps.state.get();
+  state.paused = cur.paused;
+  await deps.state.set(state);
+}
+
+/** Best-effort save for places where the work is already done and a storage failure must not undo it. */
+async function persistQuietly(deps: CycleDeps, state: LocalState): Promise<void> {
+  try { await persist(deps, state); } catch { /* the earlier saved state is still safe: see the stale-attempt reconcile */ }
+}
+
+/**
+ * Record an email with the API. Returns true only if the API accepted it.
+ * If the API is unreachable the record goes to the outbox (saved immediately) so it is never lost or re-sent.
+ */
+async function recordEmail(deps: CycleDeps, state: LocalState, result: CycleResult, payload: Omit<EmailRecord, 'id'>): Promise<boolean> {
   try {
     await deps.api.postEmail(payload);
+    return true;
   } catch (e) {
     if (isPermanent(e)) result.errors.push(`could not record email: ${msg(e)}`);
-    else state.outbox.push({ op: 'postEmail', payload });
+    else { state.outbox.push({ op: 'postEmail', payload }); await persistQuietly(deps, state); }
+    return false;
   }
 }
 
 async function reconcileStale(deps: CycleDeps, state: LocalState, now: Date, result: CycleResult): Promise<void> {
   const stale = state.sendLog.filter((e) => e.state === 'attempting' && now.getTime() - new Date(e.sentAt).getTime() > STALE_ATTEMPT_MS);
   for (const e of stale) {
-    state.sendLog = state.sendLog.filter((x) => x !== e);
+    e.state = 'failed'; // keep it as the guard until the server has recorded the failure
     result.errors.push(`send interrupted for ${e.datLoadId}`);
-    await recordEmail(deps, state, result, {
+    const acked = await recordEmail(deps, state, result, {
       loadId: e.loadId, gmailMessageId: null, gmailThreadId: null, subject: '(send interrupted)', body: '', sentAt: e.sentAt,
       status: 'failed', error: 'The send was interrupted before it was confirmed. Check your Gmail Sent folder before retrying.',
     });
+    if (acked) state.sendLog = state.sendLog.filter((x) => x !== e);
   }
-  if (stale.length > 0) await deps.state.set(state);
+  if (stale.length > 0) await persist(deps, state);
 }
 
 async function flushOutbox(deps: CycleDeps, state: LocalState, result: CycleResult): Promise<void> {
@@ -83,8 +101,13 @@ async function flushOutbox(deps: CycleDeps, state: LocalState, result: CycleResu
   for (const item of state.outbox) {
     if (blocked) { remaining.push(item); continue; }
     try {
-      if (item.op === 'postEmail') await deps.api.postEmail(item.payload);
-      else await deps.api.postReply(item.payload);
+      if (item.op === 'postEmail') {
+        await deps.api.postEmail(item.payload);
+        if (item.payload.status === 'failed') {
+          // the server now says "failed", so nothing will resend this load: release its guard
+          state.sendLog = state.sendLog.filter((x) => !(x.loadId === item.payload.loadId && x.state === 'failed'));
+        }
+      } else await deps.api.postReply(item.payload);
     } catch (e) {
       if (isPermanent(e)) { result.errors.push(`dropped unsendable ${item.op}: ${msg(e)}`); continue; }
       blocked = true;
@@ -96,13 +119,13 @@ async function flushOutbox(deps: CycleDeps, state: LocalState, result: CycleResu
 
 async function scanStage(deps: CycleDeps, state: LocalState, settings: Settings, result: CycleResult): Promise<void> {
   let read: DatRead | null;
-  try { read = await deps.readLoads(); } catch (e) { result.errors.push(`read DAT: ${msg(e)}`); return; }
+  try { read = await deps.readLoads(); } catch (e) { result.errors.push(`read DAT: ${msg(e)}`); result.skipped = 'no DAT tab'; return; }
   if (!read) { result.skipped = 'no DAT tab'; return; }
 
   const complete = read.loads.filter(isCompleteLoad);
   result.scanned = complete.length;
   result.rejected = read.loads.length - complete.length;
-  state.emptyStreak = read.payloadsSeen > 0 && complete.length === 0 ? state.emptyStreak + 1 : 0;
+  state.emptyStreak = complete.length === 0 ? state.emptyStreak + 1 : 0;
 
   for (const load of filterNew(complete, new Set(state.seen))) {
     if (!matchLoad(load, settings).matched) continue;
@@ -131,31 +154,45 @@ async function sendStage(deps: CycleDeps, state: LocalState, settings: Settings,
       continue; // other reasons: leave it approved; it is retried every cycle
     }
 
+    if ((await deps.state.get()).paused) break; // the popup's Pause applies immediately, even mid-cycle
+
     const { subject, body } = renderEmail(load, settings);
     const entry: SendLogEntry = { datLoadId: load.datLoadId, loadId: load.id, brokerEmail: load.brokerEmail!, sentAt: now.toISOString(), state: 'attempting' };
     state.sendLog.push(entry);
-    await deps.state.set(state); // written BEFORE calling Gmail so a crash can never cause a second email
+    await persist(deps, state); // written BEFORE calling Gmail so a crash can never cause a second email
 
+    let sent: { messageId: string; threadId: string };
     try {
-      const sent = await deps.gmail.sendMessage({ to: load.brokerEmail!, subject, body });
-      entry.state = 'sent';
-      await deps.state.set(state);
-      result.emailed++;
-      await recordEmail(deps, state, result, {
-        loadId: load.id, gmailMessageId: sent.messageId, gmailThreadId: sent.threadId, subject, body, sentAt: entry.sentAt, status: 'sent', error: null,
-      });
+      sent = await deps.gmail.sendMessage({ to: load.brokerEmail!, subject, body });
     } catch (e) {
-      state.sendLog = state.sendLog.filter((x) => x !== entry);
       if (e instanceof GmailAuthError) {
+        // nothing was sent: free the guard, leave the load approved and stop
+        state.sendLog = state.sendLog.filter((x) => x !== entry);
         result.needsGmailSignIn = true;
         result.errors.push('Gmail sign-in needed');
         break;
       }
+      // A 4xx from Gmail is a definite refusal. Anything else (network error, 5xx, unreadable reply) may have delivered the email.
+      const definitive = e instanceof GmailApiError && e.status >= 400 && e.status < 500;
+      const error = definitive
+        ? msg(e).slice(0, 500)
+        : `Not confirmed — Gmail may have delivered it. Check your Gmail Sent folder before retrying. (${msg(e)})`.slice(0, 500);
       result.errors.push(`email ${load.datLoadId}: ${msg(e)}`);
-      await recordEmail(deps, state, result, {
-        loadId: load.id, gmailMessageId: null, gmailThreadId: null, subject, body, sentAt: entry.sentAt, status: 'failed', error: msg(e).slice(0, 500),
+      entry.state = 'failed'; // stays as the guard until the server has recorded the failure
+      const acked = await recordEmail(deps, state, result, {
+        loadId: load.id, gmailMessageId: null, gmailThreadId: null, subject, body, sentAt: entry.sentAt, status: 'failed', error,
       });
+      if (acked) state.sendLog = state.sendLog.filter((x) => x !== entry);
+      continue;
     }
+
+    // The email is out. From here on nothing may remove the guard or record a failure.
+    entry.state = 'sent';
+    result.emailed++;
+    await persistQuietly(deps, state);
+    await recordEmail(deps, state, result, {
+      loadId: load.id, gmailMessageId: sent.messageId, gmailThreadId: sent.threadId, subject, body, sentAt: entry.sentAt, status: 'sent', error: null,
+    });
   }
 }
 
@@ -191,7 +228,7 @@ async function replyStage(deps: CycleDeps, state: LocalState, settings: Settings
       };
       try { await deps.api.postReply(payload); } catch (e) {
         if (isPermanent(e)) result.errors.push(`could not record reply: ${msg(e)}`);
-        else state.outbox.push({ op: 'postReply', payload });
+        else { state.outbox.push({ op: 'postReply', payload }); await persistQuietly(deps, state); }
       }
       state.repliesSeen = trimTail([...state.repliesSeen, m.id], 2000);
       result.replies++;
@@ -209,7 +246,7 @@ export async function runCycle(deps: CycleDeps): Promise<CycleResult> {
   const finish = async (): Promise<CycleResult> => {
     state.lastScanAt = now.toISOString();
     state.lastResult = result;
-    await deps.state.set(state);
+    await persist(deps, state);
     return result;
   };
 

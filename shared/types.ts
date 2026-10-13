@@ -125,5 +125,5 @@ export interface SendLogEntry {
   loadId: number;
   brokerEmail: string;
   sentAt: string; // ISO
-  state: 'attempting' | 'sent';
+  state: 'attempting' | 'sent' | 'failed';
 }

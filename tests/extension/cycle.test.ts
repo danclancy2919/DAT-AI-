@@ -319,3 +319,171 @@ describe('replies', () => {
     expect(r.emailed).toBe(1);
   });
 });
+
+describe('send safety (fix round 1)', () => {
+  type T = Awaited<ReturnType<typeof setup>>;
+  const okSend = (t: T) => async (a: { to: string; subject: string; body: string }) => {
+    t.sent.push(a);
+    return { messageId: `m${t.sent.length}`, threadId: `t${t.sent.length}` };
+  };
+  const failedMail = async (t: T, id = 1) => (await t.h.api.getLoad(id)).emails.filter((e) => e.status === 'failed');
+
+  it('writes the attempting guard entry before Gmail is called', async () => {
+    const t = await setup({ settings: { mode: 'auto' } });
+    let seenInLog: unknown = null;
+    t.gmail.sendMessage.mockImplementationOnce(async (a) => {
+      seenInLog = t.state.current().sendLog.find((e) => e.datLoadId === 'L1') ?? null;
+      return okSend(t)(a);
+    });
+    await runCycle(t.deps);
+    expect(seenInLog).toMatchObject({ datLoadId: 'L1', state: 'attempting' });
+  });
+
+  it('a local save failure after a successful send never records a failure or resends', async () => {
+    const t = await setup({ settings: { mode: 'auto' } });
+    let sentFlag = false;
+    let thrown = false;
+    t.gmail.sendMessage.mockImplementationOnce(async (a) => {
+      const r = await okSend(t)(a);
+      sentFlag = true;
+      return r;
+    });
+    t.deps.state = {
+      get: t.state.get,
+      set: async (n) => {
+        if (sentFlag && !thrown) { thrown = true; throw new Error('storage failed'); }
+        await t.state.set(n);
+      },
+    };
+    await runCycle(t.deps);
+    expect(thrown).toBe(true);
+    expect(t.sent).toHaveLength(1);
+    expect(await status(t)).toBe('sent');
+    expect(await failedMail(t)).toEqual([]);
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('a stale attempt stays guarded while the API cannot record the failure, then Retry sends once', async () => {
+    const t = await setup({
+      loads: [],
+      state: {
+        seen: ['L1'],
+        sendLog: [{ datLoadId: 'L1', loadId: 1, brokerEmail: 'ops@acme.example', sentAt: new Date(2026, 9, 12, 13, 50).toISOString(), state: 'attempting' }],
+      },
+    });
+    await t.h.api.postLoad({ ...makeLoad(), status: 'approved' });
+    t.ctx.api = { ...t.h.api, postEmail: async () => { throw new Error('503'); } };
+    await runCycle(t.deps);
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    expect(t.state.current().sendLog).toHaveLength(1);
+    expect(t.state.current().sendLog[0].state).toBe('failed');
+    expect(t.state.current().outbox).toHaveLength(1);
+
+    t.ctx.api = t.h.api;
+    await runCycle(t.deps);
+    expect(await status(t)).toBe('failed');
+    expect(t.state.current().sendLog).toEqual([]);
+    expect(t.state.current().outbox).toEqual([]);
+    expect(t.sent).toEqual([]);
+
+    await t.h.api.approve(1);
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('a Gmail failure stays guarded while the API cannot record it, and Retry sends once afterwards', async () => {
+    const t = await setup({ settings: { mode: 'auto' } });
+    t.gmail.sendMessage.mockRejectedValueOnce(new GmailApiError(500, 'boom'));
+    t.ctx.api = { ...t.h.api, postEmail: async () => { throw new Error('503'); } };
+    await runCycle(t.deps);
+    await runCycle(t.deps);
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    expect(t.gmail.sendMessage).toHaveBeenCalledTimes(1);
+
+    t.ctx.api = t.h.api;
+    await runCycle(t.deps);
+    expect(await status(t)).toBe('failed');
+    expect((await t.h.api.getLoad(1)).emails[0].error).toContain('Sent folder');
+    expect(t.sent).toEqual([]);
+
+    await t.h.api.approve(1);
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+    expect(await status(t)).toBe('sent');
+  });
+
+  it('persists a queued outbox record immediately, not only at the end of the cycle', async () => {
+    const t = await setup({ settings: { mode: 'auto' } });
+    const snapshots: LocalState[] = [];
+    t.deps.state = {
+      get: t.state.get,
+      set: async (n) => { snapshots.push(structuredClone(n)); await t.state.set(n); },
+    };
+    t.ctx.api = { ...t.h.api, postEmail: async () => { throw new Error('down'); } };
+    await runCycle(t.deps);
+    const first = snapshots.findIndex((s) => s.outbox.length === 1);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(first).toBeLessThan(snapshots.length - 1);
+  });
+
+  it('keeps a Pause written mid-cycle and stops sending further loads', async () => {
+    const loads = [makeLoad(), makeLoad({ datLoadId: 'L2', brokerEmail: 'other@broker.example' })];
+    const t = await setup({ settings: { mode: 'auto', brokerCooldownMinutes: 0 }, loads });
+    t.gmail.sendMessage.mockImplementationOnce(async (a) => {
+      const r = await okSend(t)(a);
+      await t.state.set({ ...t.state.current(), paused: true });
+      return r;
+    });
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+    expect(t.state.current().paused).toBe(true);
+    expect(await status(t, 2)).toBe('approved');
+  });
+
+  it('flags an unconfirmed Gmail failure, but not a definitive rejection, for the Sent folder', async () => {
+    const a = await setup({ settings: { mode: 'auto' } });
+    a.gmail.sendMessage.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await runCycle(a.deps);
+    expect((await a.h.api.getLoad(1)).emails[0].error).toContain('Sent folder');
+
+    const b = await setup({ settings: { mode: 'auto' } });
+    b.gmail.sendMessage.mockRejectedValueOnce(new GmailApiError(403, 'quota'));
+    await runCycle(b.deps);
+    const err = (await b.h.api.getLoad(1)).emails[0].error;
+    expect(err).toContain('403');
+    expect(err).not.toContain('Sent folder');
+  });
+
+  it('counts a reachable DAT with no payloads as empty and raises the scraper alert after 6 cycles', async () => {
+    const t = await setup();
+    t.ctx.reading = { loads: [], payloadsSeen: 0 };
+    await runCycle(t.deps);
+    expect(t.state.current().emptyStreak).toBe(1);
+    for (let i = 0; i < 5; i++) await runCycle(t.deps);
+    expect(t.notes.some((n) => n.title === 'No loads could be read from DAT')).toBe(true);
+  });
+
+  it('treats a throwing page reader as DAT being unreachable', async () => {
+    const t = await setup();
+    t.deps.readLoads = async () => { throw new Error('boom'); };
+    const r = await runCycle(t.deps);
+    expect(r.skipped).toBe('no DAT tab');
+    expect(r.errors.join()).toContain('boom');
+  });
+
+  it('does not mark a load seen when the API refuses it, and posts and alerts once it recovers', async () => {
+    const t = await setup();
+    t.ctx.api = { ...t.h.api, postLoad: async () => { throw new Error('down'); } };
+    await runCycle(t.deps);
+    expect(t.state.current().seen).toEqual([]);
+    expect(t.notes).toEqual([]);
+    t.ctx.api = t.h.api;
+    const r = await runCycle(t.deps);
+    expect(r.newMatches).toBe(1);
+    expect(t.notes).toHaveLength(1);
+    expect(t.state.current().seen).toEqual(['L1']);
+  });
+});
