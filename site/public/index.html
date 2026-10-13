@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DAT Load Monitor</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app"></div>
+
+  <template id="settings-template">
+    <form id="settings-form" novalidate>
+      <fieldset>
+        <legend>Lanes</legend>
+        <label>Destinations <span class="hint">States (TX) or cities (Dallas, TX). One per line or comma-separated. Empty = anywhere.</span>
+          <textarea name="destinations" rows="3"></textarea></label>
+        <label>Origins <span class="hint">Same format. Empty = anywhere.</span>
+          <textarea name="origins" rows="2"></textarea></label>
+        <label>Max deadhead (miles)
+          <input type="number" name="maxDeadheadMiles" min="0" step="1"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Rate</legend>
+        <div class="range-pair">
+          <label>Min RPM ($/mi)
+            <input type="number" name="rpmMin" min="0" max="20" step="0.01">
+            <input type="range" id="rpmMinRange" min="0" max="10" step="0.05"></label>
+          <label>Max RPM ($/mi)
+            <input type="number" name="rpmMax" min="0" max="20" step="0.01">
+            <input type="range" id="rpmMaxRange" min="0" max="10" step="0.05"></label>
+        </div>
+        <label>Min total rate ($)
+          <input type="number" name="minTotalRate" min="0" step="10"></label>
+        <label class="check"><input type="checkbox" name="includeUnpriced"> Include loads with no posted rate (so I can ask the broker)</label>
+        <label>My cost per mile ($)
+          <input type="number" name="costPerMile" min="0" max="20" step="0.01"></label>
+        <label>Min net profit per load ($) <span class="hint">Rate − (loaded + deadhead miles) × cost per mile. Needs cost per mile.</span>
+          <input type="number" name="minNetProfit" step="10"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Load</legend>
+        <div class="checks">
+          <label class="check"><input type="checkbox" name="equipment" value="Van"> Van</label>
+          <label class="check"><input type="checkbox" name="equipment" value="Reefer"> Reefer</label>
+          <label class="check"><input type="checkbox" name="equipment" value="Flatbed"> Flatbed</label>
+          <label class="check"><input type="checkbox" name="equipment" value="Step Deck"> Step Deck</label>
+          <label class="check"><input type="checkbox" name="equipment" value="Power Only"> Power Only</label>
+          <label class="check"><input type="checkbox" name="equipment" value="Box Truck"> Box Truck</label>
+          <label class="check"><input type="checkbox" name="equipment" value="Hotshot"> Hotshot</label>
+        </div>
+        <label>Other equipment <span class="hint">Comma-separated. None checked and none here = any equipment.</span>
+          <input type="text" name="equipmentOther"></label>
+        <label>Max weight (lbs)
+          <input type="number" name="maxWeight" min="0" step="100"></label>
+        <label>Max length (ft)
+          <input type="number" name="maxLength" min="0" step="1"></label>
+        <label>Size
+          <select name="size"><option value="any">Any</option><option value="full">Full</option><option value="partial">Partial</option></select></label>
+        <div class="range-pair">
+          <label>Pickup from <input type="date" name="pickupFrom"></label>
+          <label>Pickup to <input type="date" name="pickupTo"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Broker</legend>
+        <label>Min credit score <input type="number" name="minCreditScore" min="0" step="1"></label>
+        <label>Max days to pay <input type="number" name="maxDaysToPay" min="0" step="1"></label>
+        <label>Do-not-use list <span class="hint">Broker names, emails or MC numbers (123456 or MC 123456), one per line.</span>
+          <textarea name="blockedBrokers" rows="3"></textarea></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Sending</legend>
+        <label>Mode
+          <select name="mode"><option value="review">Review — I approve each email</option><option value="auto">Auto — send right away</option></select></label>
+        <label>Scan every (minutes, 2–120) <input type="number" name="scanIntervalMinutes" min="2" max="120" step="1"></label>
+        <div class="window">
+          <label class="check"><input type="checkbox" name="activeEnabled"> Only scan between</label>
+          <input type="time" name="activeStart"> <input type="time" name="activeEnd">
+        </div>
+        <div class="window">
+          <label class="check"><input type="checkbox" name="quietEnabled"> Quiet hours (no emails) between</label>
+          <input type="time" name="quietStart"> <input type="time" name="quietEnd">
+        </div>
+        <label>Max emails per day <input type="number" name="dailySendCap" min="0" max="500" step="1"></label>
+        <label>Wait between emails to the same broker (minutes) <input type="number" name="brokerCooldownMinutes" min="0" max="1440" step="1"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Email</legend>
+        <label>Subject <input type="text" name="templateSubject"></label>
+        <label>Body <span class="hint">Variables: {origin} {destination} {rate} {rpm} {pickup} {equipment} {loadId} {myName} {myCompany} {myMC} {myPhone}</span>
+          <textarea name="templateBody" rows="10"></textarea></label>
+        <div class="range-pair">
+          <label>Your name <input type="text" name="profileName"></label>
+          <label>Company <input type="text" name="profileCompany"></label>
+          <label>MC # <input type="text" name="profileMc"></label>
+          <label>Phone <input type="text" name="profilePhone"></label>
+        </div>
+        <div class="preview"><strong>Preview</strong>
+          <div class="preview-subject" id="preview-subject"></div>
+          <pre id="preview-body"></pre>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Alerts</legend>
+        <label>ntfy topic <span class="hint">A long random string. Install the ntfy app on your phone and subscribe to it. Treat it like a password.</span>
+          <input type="text" name="ntfyTopic" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" name="desktop"> Chrome desktop notifications</label>
+      </fieldset>
+
+      <ul id="form-errors" class="errors" hidden></ul>
+      <div class="form-actions"><button class="btn primary" type="submit">Save settings</button><span id="form-status" class="muted"></span></div>
+    </form>
+  </template>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

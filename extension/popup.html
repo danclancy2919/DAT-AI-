@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>DAT Load Monitor</title>
+  <style>
+    body { width: 320px; margin: 0; padding: 14px; font: 14px/1.45 system-ui, sans-serif; background: #fff; color: #1b2430; }
+    @media (prefers-color-scheme: dark) { body { background: #0f141b; color: #e6ebf1; } button { background: #171e27; color: #e6ebf1; border-color: #2a3441; } }
+    h1 { font-size: 16px; margin: 0 0 8px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 8px 0; }
+    dt { color: #5d6b7c; }
+    dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #c8d0da; background: #fff; cursor: pointer; }
+    #msg { margin-top: 8px; color: #5d6b7c; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>DAT Load Monitor</h1>
+  <dl id="status"></dl>
+  <div class="row">
+    <button id="scan" type="button">Scan now</button>
+    <button id="pause" type="button">Pause</button>
+    <button id="signin" type="button">Sign in to Gmail</button>
+    <button id="calibrate" type="button">Calibrate</button>
+    <button id="dashboard" type="button">Dashboard</button>
+    <button id="options" type="button">Options</button>
+  </div>
+  <div id="msg"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
