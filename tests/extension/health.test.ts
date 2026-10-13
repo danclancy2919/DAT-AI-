@@ -39,3 +39,11 @@ describe('healthAlerts', () => {
     expect(healthAlerts({ now: at(0), result: blankResult(), state }).map((a) => a.key)).toEqual(['scraper']);
   });
 });
+
+describe('healthAlerts wording (final fix)', () => {
+  it('the Gmail sign-in alert says unsent matches are left as Needs approval', () => {
+    const [a] = healthAlerts({ now: at(0), result: blankResult({ needsGmailSignIn: true }), state: emptyState() });
+    expect(a.message).toContain('Needs approval');
+    expect(a.message).not.toContain('on hold');
+  });
+});

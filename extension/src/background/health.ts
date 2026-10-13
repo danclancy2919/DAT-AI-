@@ -22,7 +22,7 @@ export function healthAlerts(a: { now: Date; result: CycleResult; state: LocalSt
   };
 
   if (result.needsGmailSignIn) {
-    raise('gmail', 'Gmail sign-in needed', 'Open the DAT Load Monitor popup and choose "Sign in to Gmail". Emails are on hold until then.');
+    raise('gmail', 'Gmail sign-in needed', 'Sending is paused until you open the DAT Load Monitor popup and choose "Sign in to Gmail". Matches the extension could not send are left as "Needs approval" on the dashboard.');
   }
 
   if (result.skipped === 'no DAT tab') {
