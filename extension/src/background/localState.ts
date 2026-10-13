@@ -42,11 +42,20 @@ export const trimTail = <T>(arr: T[], max: number): T[] => (arr.length > max ? a
 export function chromeStateStore(): LocalStateStore {
   return {
     async get() {
+      // Separate reads keep the mock/real storage API simple; `paused` is its own key so the popup can toggle it without rewriting `state`.
       const r = await chrome.storage.local.get('state');
-      return { ...emptyState(), ...(r.state ?? {}) };
+      const p = await chrome.storage.local.get('paused');
+      const stored = (r.state ?? {}) as Partial<LocalState>;
+      const paused = 'paused' in p ? Boolean(p.paused) : (stored.paused ?? false);
+      return { ...emptyState(), ...stored, paused };
     },
     async set(s) {
-      await chrome.storage.local.set({ state: s });
+      await chrome.storage.local.set({ state: s, paused: s.paused });
     },
   };
+}
+
+/** Flip only the pause flag, never touching the rest of the saved state (a running cycle may be updating it). */
+export async function setPausedFlag(paused: boolean): Promise<void> {
+  await chrome.storage.local.set({ paused });
 }
