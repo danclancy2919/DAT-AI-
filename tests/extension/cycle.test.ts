@@ -4,6 +4,7 @@ import { emptyState, type LocalState, type LocalStateStore } from '../../extensi
 import { GmailApiError, GmailAuthError } from '../../extension/src/background/gmail';
 import type { AppNotification, DatRead } from '../../extension/src/background/types';
 import { makeHarness } from '../harness';
+import { ApiError } from '../../shared/apiClient';
 import { makeLoad } from '../helpers';
 import { defaultSettings } from '../../shared/settings';
 import type { ScannedLoad, Settings } from '../../shared/types';
@@ -196,45 +197,58 @@ describe('sending', () => {
     expect(await status(t)).toBe('sent');
   });
 
-  it('a Gmail sign-in problem leaves the load approved, flags it, and sends once signed in', async () => {
+  it('a Gmail sign-in problem flags it and leaves the load for approval; it is sent only after the user approves', async () => {
     const t = await setup({ settings: { mode: 'auto' } });
     t.gmail.sendMessage.mockRejectedValueOnce(new GmailAuthError('expired'));
     const r = await runCycle(t.deps);
     expect(r.needsGmailSignIn).toBe(true);
-    expect(await status(t)).toBe('approved');
+    expect(await status(t)).toBe('queued');
     expect(t.state.current().sendLog).toEqual([]);
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    await t.h.api.approve(1);
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(1);
     expect(await status(t)).toBe('sent');
-  });
-
-  it('holds approved loads during overnight quiet hours and sends them in the morning', async () => {
-    const t = await setup({ settings: { mode: 'auto', quietHours: { start: '22:00', end: '06:00' } }, now: new Date(2026, 9, 12, 23, 0) });
-    await runCycle(t.deps);
-    expect(t.sent).toEqual([]);
-    expect(await status(t)).toBe('approved');
-    t.ctx.now = new Date(2026, 9, 13, 7, 0);
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(1);
   });
 
-  it('enforces the daily cap and resets it the next local day', async () => {
+  it('leaves auto loads found during overnight quiet hours for approval instead of sending them in the morning', async () => {
+    const t = await setup({ settings: { mode: 'auto', quietHours: { start: '22:00', end: '06:00' } }, now: new Date(2026, 9, 12, 23, 0) });
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    expect(await status(t)).toBe('queued');
+    t.ctx.now = new Date(2026, 9, 13, 7, 0);
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    await t.h.api.approve(1);
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('enforces the daily cap (leaving the extra load for approval) and resets it the next local day', async () => {
     const loads = [makeLoad(), makeLoad({ datLoadId: 'L2', brokerEmail: 'other@broker.example' })];
     const t = await setup({ settings: { mode: 'auto', dailySendCap: 1, brokerCooldownMinutes: 0 }, loads });
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(1);
-    expect(await status(t, 2)).toBe('approved');
+    expect(await status(t, 2)).toBe('queued');
     t.ctx.now = new Date(2026, 9, 13, 14, 0);
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+    await t.h.api.approve(2);
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(2);
   });
 
-  it('waits out the per-broker cooldown', async () => {
+  it('waits out the per-broker cooldown (leaving the second load for approval)', async () => {
     const loads = [makeLoad(), makeLoad({ datLoadId: 'L2' })]; // same broker
     const t = await setup({ settings: { mode: 'auto', brokerCooldownMinutes: 60 }, loads });
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(1);
+    expect(await status(t, 2)).toBe('queued');
     t.ctx.now = new Date(2026, 9, 12, 15, 1);
+    await t.h.api.approve(2);
     await runCycle(t.deps);
     expect(t.sent).toHaveLength(2);
   });
@@ -485,5 +499,209 @@ describe('send safety (fix round 1)', () => {
     expect(r.newMatches).toBe(1);
     expect(t.notes).toHaveLength(1);
     expect(t.state.current().seen).toEqual(['L1']);
+  });
+});
+
+const named = { profile: { name: 'Dan', company: 'DC Freight', mc: '9', phone: '5' } };
+
+describe('auto loads that are not sent in their own cycle (final fix C1)', () => {
+  it('demotes unsent auto loads even when pending approvals cannot be read', async () => {
+    const t = await setup({ settings: { mode: 'auto', ...named } });
+    t.ctx.api = { ...t.h.api, pendingApprovals: async () => { throw new Error('down'); } };
+    const r = await runCycle(t.deps);
+    expect(r.errors.join()).toContain('approvals:');
+    expect(t.sent).toEqual([]);
+    expect(await status(t)).toBe('queued');
+  });
+
+  it('demotes auto loads left behind by a mid-cycle Pause', async () => {
+    const loads = [makeLoad(), makeLoad({ datLoadId: 'L2', brokerEmail: 'other@broker.example' })];
+    const t = await setup({ settings: { mode: 'auto', brokerCooldownMinutes: 0, ...named }, loads });
+    t.gmail.sendMessage.mockImplementationOnce(async (a) => {
+      t.sent.push(a);
+      await t.state.set({ ...t.state.current(), paused: true });
+      return { messageId: 'm1', threadId: 't1' };
+    });
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+    expect(await status(t, 1)).toBe('sent');
+    expect(await status(t, 2)).toBe('queued');
+  });
+
+  it('never demotes a load the user approved, nor a load with a send attempt', async () => {
+    const t = await setup({ settings: { quietHours: { start: '22:00', end: '06:00' }, ...named }, now: new Date(2026, 9, 12, 23, 0) });
+    await runCycle(t.deps);
+    await t.h.api.approve(1);
+    await runCycle(t.deps);
+    expect(await status(t)).toBe('approved'); // user-approved: waits for the morning
+    t.ctx.now = new Date(2026, 9, 13, 7, 0);
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+
+    const u = await setup({ settings: { mode: 'auto', ...named } });
+    const requeue = vi.fn(u.h.api.requeue);
+    u.ctx.api = { ...u.h.api, requeue, postEmail: async () => { throw new Error('network down'); } };
+    await runCycle(u.deps);
+    expect(u.sent).toHaveLength(1);
+    expect(requeue).not.toHaveBeenCalled();
+    expect(await status(u)).toBe('approved'); // sent; the record is still in the outbox
+  });
+
+  it('ignores a failing requeue', async () => {
+    const t = await setup({ settings: { mode: 'auto', quietHours: { start: '00:00', end: '23:59' }, ...named } });
+    t.ctx.api = { ...t.h.api, requeue: async () => { throw new Error('down'); } };
+    const r = await runCycle(t.deps);
+    expect(r.newMatches).toBe(1);
+    expect(t.sent).toEqual([]);
+  });
+});
+
+describe('loads first seen without a broker email (final fix I1)', () => {
+  it('posts no_email once, alerts once, and does not re-post while the email is still missing', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })] });
+    const postLoad = vi.fn(t.h.api.postLoad);
+    t.ctx.api = { ...t.h.api, postLoad };
+    await runCycle(t.deps);
+    expect(await status(t)).toBe('no_email');
+    expect(t.notes).toHaveLength(1);
+    expect(t.state.current().noEmail).toEqual({ L1: 1 });
+    expect(t.state.current().seen).toEqual([]);
+    await runCycle(t.deps);
+    await runCycle(t.deps);
+    expect(postLoad).toHaveBeenCalledTimes(1);
+    expect(t.notes).toHaveLength(1);
+  });
+
+  it('review mode: queues the load once the email appears, alerts once, and does not send', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null, brokerPhone: null })], settings: named });
+    await runCycle(t.deps);
+    t.ctx.reading = { loads: [makeLoad({ brokerPhone: null })], payloadsSeen: 2 };
+    const r = await runCycle(t.deps);
+    expect(r.newMatches).toBe(0);
+    const d = await t.h.api.getLoad(1);
+    expect(d.load.status).toBe('queued');
+    expect(d.load.brokerEmail).toBe('ops@acme.example');
+    const found = t.notes.filter((n) => n.title.startsWith('Broker email found'));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ title: 'Broker email found: Atlanta, GA to Dallas, TX', path: '#/load/1' });
+    expect(found[0].message).toContain('$2,400');
+    expect(t.state.current().noEmail).toEqual({});
+    expect(t.state.current().seen).toEqual(['L1']);
+    expect(t.sent).toEqual([]);
+    await runCycle(t.deps);
+    expect(t.notes.filter((n) => n.title.startsWith('Broker email found'))).toHaveLength(1);
+  });
+
+  it('auto mode: sends the load in the same cycle the email appears', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })], settings: { mode: 'auto', ...named } });
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    t.ctx.reading = { loads: [makeLoad()], payloadsSeen: 2 };
+    await runCycle(t.deps);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].to).toBe('ops@acme.example');
+    expect(await status(t)).toBe('sent');
+  });
+
+  it('auto mode: an upgraded load that cannot be sent right away is left for approval', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })], settings: { mode: 'auto', quietHours: { start: '00:00', end: '23:59' }, ...named } });
+    await runCycle(t.deps);
+    t.ctx.reading = { loads: [makeLoad()], payloadsSeen: 2 };
+    await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    expect(await status(t)).toBe('queued');
+  });
+
+  it('drops the load quietly when someone already changed it (409)', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })], settings: named });
+    await runCycle(t.deps);
+    t.ctx.api = { ...t.h.api, setContact: async () => { throw new ApiError(409, ['cannot set the contact of a load that is skipped']); } };
+    t.ctx.reading = { loads: [makeLoad()], payloadsSeen: 2 };
+    const r = await runCycle(t.deps);
+    expect(r.errors).toEqual([]);
+    expect(t.state.current().noEmail).toEqual({});
+    expect(t.state.current().seen).toEqual(['L1']);
+    expect(t.notes.filter((n) => n.title.startsWith('Broker email found'))).toEqual([]);
+  });
+
+  it('keeps the load for the next cycle on any other error', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })], settings: named });
+    await runCycle(t.deps);
+    t.ctx.api = { ...t.h.api, setContact: async () => { throw new Error('down'); } };
+    t.ctx.reading = { loads: [makeLoad()], payloadsSeen: 2 };
+    await runCycle(t.deps);
+    expect(t.state.current().noEmail).toEqual({ L1: 1 });
+    t.ctx.api = t.h.api;
+    await runCycle(t.deps);
+    expect(await status(t)).toBe('queued');
+    expect(t.state.current().noEmail).toEqual({});
+  });
+
+  it('records a no_email load the server already had, without alerting', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })] });
+    await t.h.api.postLoad({ ...makeLoad({ brokerEmail: null }), status: 'no_email' });
+    await runCycle(t.deps);
+    expect(t.notes).toEqual([]);
+    expect(t.state.current().noEmail).toEqual({ L1: 1 });
+  });
+
+  it('skips a remembered no_email load that no longer matches the filters', async () => {
+    const t = await setup({ loads: [makeLoad({ brokerEmail: null })] });
+    await runCycle(t.deps);
+    await t.h.api.putSettings({ ...defaultSettings(), destinations: ['FL'] });
+    const setContact = vi.fn(t.h.api.setContact);
+    t.ctx.api = { ...t.h.api, setContact };
+    t.ctx.reading = { loads: [makeLoad()], payloadsSeen: 2 };
+    await runCycle(t.deps);
+    expect(setContact).not.toHaveBeenCalled();
+    expect(t.state.current().noEmail).toEqual({ L1: 1 });
+  });
+});
+
+describe('alert flood and event spam', () => {
+  it('sends at most 5 match alerts per cycle plus one summary', async () => {
+    const loads = Array.from({ length: 8 }, (_, i) => makeLoad({ datLoadId: `L${i + 1}` }));
+    const t = await setup({ loads });
+    const r = await runCycle(t.deps);
+    expect(r.newMatches).toBe(8);
+    expect(t.notes.filter((n) => n.title.startsWith('Load match'))).toHaveLength(5);
+    expect(t.notes.filter((n) => n.title === '3 more loads match'))
+      .toEqual([{ title: '3 more loads match', message: 'Open the dashboard to review them.', path: '#/matches' }]);
+    expect(t.notes).toHaveLength(6);
+  });
+
+  it('counts Broker email found alerts toward the same limit', async () => {
+    const loads = Array.from({ length: 4 }, (_, i) => makeLoad({ datLoadId: `L${i + 1}`, brokerEmail: null }));
+    const t = await setup({ loads, settings: named });
+    await runCycle(t.deps);
+    expect(t.notes).toHaveLength(4);
+    t.ctx.reading = {
+      loads: [...Array.from({ length: 4 }, (_, i) => makeLoad({ datLoadId: `L${i + 1}` })), makeLoad({ datLoadId: 'N1' }), makeLoad({ datLoadId: 'N2' })],
+      payloadsSeen: 2,
+    };
+    await runCycle(t.deps);
+    const second = t.notes.slice(4);
+    expect(second.filter((n) => n.title.startsWith('Broker email found'))).toHaveLength(4);
+    expect(second.filter((n) => n.title.startsWith('Load match'))).toHaveLength(1);
+    expect(second[second.length - 1].title).toBe('1 more loads match');
+  });
+
+  it('posts a repeated error event only once, and again when it changes', async () => {
+    const t = await setup({ loads: [] });
+    const down = (m: string) => { t.ctx.api = { ...t.h.api, pendingApprovals: async () => { throw new Error(m); } }; };
+    down('down');
+    await runCycle(t.deps);
+    await runCycle(t.deps);
+    expect(await t.h.api.listEvents()).toHaveLength(1);
+    expect(t.state.current().lastErrorKey).toBe('approvals: down');
+    down('still down');
+    await runCycle(t.deps);
+    expect(await t.h.api.listEvents()).toHaveLength(2);
+    t.ctx.api = t.h.api;
+    await runCycle(t.deps);
+    expect(t.state.current().lastErrorKey).toBe('');
+    down('still down');
+    await runCycle(t.deps);
+    expect(await t.h.api.listEvents()).toHaveLength(3);
   });
 });

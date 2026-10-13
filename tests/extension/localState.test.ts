@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { emptyState, trimTail, chromeStateStore, setPausedFlag } from '../../extension/src/background/localState';
+import { emptyState, trimTail, chromeStateStore, setPausedFlag, withNoEmail, withoutNoEmail } from '../../extension/src/background/localState';
 
 const mem: Record<string, unknown> = {};
 beforeEach(() => {
@@ -61,5 +61,28 @@ describe('local state', () => {
     expect(Object.keys(setSpy.mock.calls[0][0]).sort()).toEqual(['paused', 'state']);
     expect(mem.paused).toBe(true);
     expect((mem.state as any).paused).toBe(true);
+  });
+});
+
+describe('noEmail bookkeeping (final fix)', () => {
+  it('starts empty, with no remembered error', () => {
+    expect(emptyState().noEmail).toEqual({});
+    expect(emptyState().lastErrorKey).toBe('');
+  });
+  it('keeps the newest entries by server id, whatever the DAT id looks like', () => {
+    let m: Record<string, number> = {};
+    for (let i = 1; i <= 5; i++) m = withNoEmail(m, String(100 - i), i, 3);
+    expect(m).toEqual({ '97': 3, '96': 4, '95': 5 });
+    m = withNoEmail(m, '__proto__', 6, 3);
+    expect(Object.hasOwn(m, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(m)).toBe(Object.prototype);
+    expect(Object.keys(m)).toHaveLength(3);
+    expect(withoutNoEmail(m, '96')).not.toHaveProperty('96');
+  });
+  it('fills the new fields in for state saved by an older version', async () => {
+    mem.state = { paused: false, seen: ['a'] };
+    const s = await chromeStateStore().get();
+    expect(s.noEmail).toEqual({});
+    expect(s.lastErrorKey).toBe('');
   });
 });

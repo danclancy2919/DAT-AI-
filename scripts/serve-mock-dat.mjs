@@ -1,11 +1,17 @@
 // Usage: node scripts/serve-mock-dat.mjs you+test@gmail.com
-// Serves a fake DAT results page on http://localhost:8765. Every search adds one new Atlanta -> Dallas load,
-// and every load's "details" response contains the broker contact (the email you pass in).
+// Serves a fake DAT results page on http://localhost:8765 (bound to this computer only). Every search adds one new
+// Atlanta -> Dallas load picked up tomorrow, and every load's "details" response contains the broker contact (the email you pass in).
 import { createServer } from 'node:http';
 
 const port = 8765;
+const host = '127.0.0.1';
 const email = process.argv[2] ?? 'broker@example.com';
 let counter = 0;
+
+// tomorrow's local date as YYYY-MM-DD, fixed when the mock starts
+const t = new Date();
+t.setDate(t.getDate() + 1);
+const pickup = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 
 const load = (n) => ({
   resultId: `mock-${n}`,
@@ -19,7 +25,7 @@ const load = (n) => ({
   rateInfo: { rate: { rateUsd: 2400 } },
   assetInfo: { equipmentType: 'VAN' },
   capacity: { maximumWeightPounds: 40000, maximumLengthFeet: 53, fullPartial: 'FULL' },
-  availability: { earliestWhen: '2026-10-14T08:00:00Z' },
+  availability: { earliestWhen: `${pickup}T08:00:00` },
 });
 
 const page = `<!doctype html><meta charset="utf-8"><title>Mock DAT</title>
@@ -47,7 +53,11 @@ search();
 </script>`;
 
 createServer((req, res) => {
-  const url = new URL(req.url, `http://localhost:${port}`);
+  let url;
+  try { url = new URL(req.url ?? '/', `http://localhost:${port}`); } catch {
+    res.statusCode = 400;
+    return res.end('bad request');
+  }
   if (url.pathname === '/graphql') {
     res.setHeader('content-type', 'application/json');
     const op = url.searchParams.get('op');
@@ -62,6 +72,10 @@ createServer((req, res) => {
     res.statusCode = 400;
     return res.end('{}');
   }
+  if (url.pathname !== '/') {
+    res.statusCode = 404;
+    return res.end('not found');
+  }
   res.setHeader('content-type', 'text/html');
   res.end(page);
-}).listen(port, () => console.log(`Mock DAT on http://localhost:${port}  (broker email: ${email})`));
+}).listen(port, host, () => console.log(`Mock DAT on http://localhost:${port}  (broker email: ${email}, pickup ${pickup})`));

@@ -47,5 +47,20 @@ const st = await call('GET', '/api/stats');
 check('stats has lastSeenAt', st.body.lastSeenAt !== null, st);
 check('event stored', (await call('POST', '/api/events', { type: 'smoke', detail: 'ok' })).status === 201);
 
+const auto = await call('POST', '/api/loads', { ...load, datLoadId: `${unique}-AUTO`, status: 'approved' });
+const rq = await call('POST', `/api/loads/${auto.body.load.id}/requeue`);
+check('requeue approved -> queued', rq.status === 200 && rq.body.status === 'queued', rq);
+const rq2 = await call('POST', `/api/loads/${auto.body.load.id}/requeue`);
+check('requeue 409 from queued', rq2.status === 409, rq2);
+
+const ne = await call('POST', '/api/loads', { ...load, datLoadId: `${unique}-NOEMAIL`, brokerEmail: null, status: 'no_email' });
+const neId = ne.body.load.id;
+const bad = await call('POST', `/api/loads/${neId}/contact`, { brokerEmail: 'a@b.com\r\nBcc: x@y.com' });
+check('contact 400 on an unsafe email', bad.status === 400, bad);
+const ct = await call('POST', `/api/loads/${neId}/contact`, { brokerEmail: 'found@example.com' });
+check('contact no_email -> queued with email set', ct.status === 200 && ct.body.status === 'queued' && ct.body.brokerEmail === 'found@example.com', ct);
+const ct2 = await call('POST', `/api/loads/${neId}/contact`, { brokerEmail: 'found@example.com' });
+check('contact 409 afterwards', ct2.status === 409, ct2);
+
 console.log(failed === 0 ? '\nAll smoke checks passed' : `\n${failed} smoke check(s) failed`);
 process.exit(failed === 0 ? 0 : 1);

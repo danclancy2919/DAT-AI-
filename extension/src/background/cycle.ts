@@ -8,12 +8,13 @@ import { renderEmail } from '../../../shared/template';
 import { GmailApiError, GmailAuthError, type GmailClient } from './gmail';
 import { healthAlerts } from './health';
 import { extractHints } from './hints';
-import { trimTail, type LocalState, type LocalStateStore, type OutboxItem } from './localState';
+import { trimTail, withNoEmail, withoutNoEmail, type LocalState, type LocalStateStore, type OutboxItem } from './localState';
 import { blankResult, type AppNotification, type CycleResult, type DatRead } from './types';
 
 export type CycleApi = Pick<
   ApiClient,
-  'getSettings' | 'postLoad' | 'skip' | 'pendingApprovals' | 'postEmail' | 'pollableEmails' | 'postReply' | 'heartbeat' | 'postEvent'
+  | 'getSettings' | 'postLoad' | 'skip' | 'pendingApprovals' | 'postEmail' | 'pollableEmails' | 'postReply' | 'heartbeat' | 'postEvent'
+  | 'requeue' | 'setContact'
 >;
 
 export interface CycleDeps {
@@ -44,14 +45,38 @@ async function safeNotify(deps: CycleDeps, n: AppNotification, settings: Setting
   try { await deps.notify(n, settings); } catch { /* alerts are best-effort */ }
 }
 
-function matchNotification(l: StoredLoad): AppNotification {
-  const parts = [
+function loadSummary(l: StoredLoad): string {
+  return [
     l.rate !== null ? `$${Math.round(l.rate).toLocaleString('en-US')}` : 'no rate posted',
     l.rpm !== null ? `$${l.rpm.toFixed(2)}/mi` : null,
     l.brokerName,
     l.status === 'no_email' ? 'no email - call the broker' : null,
-  ].filter(Boolean);
-  return { title: `Load match: ${l.origin} to ${l.destination}`, message: parts.join(' | '), path: `#/load/${l.id}` };
+  ].filter(Boolean).join(' | ');
+}
+
+function matchNotification(l: StoredLoad): AppNotification {
+  return { title: `Load match: ${l.origin} to ${l.destination}`, message: loadSummary(l), path: `#/load/${l.id}` };
+}
+
+function emailFoundNotification(l: StoredLoad): AppNotification {
+  return { title: `Broker email found: ${l.origin} to ${l.destination}`, message: loadSummary(l), path: `#/load/${l.id}` };
+}
+
+/** Per-cycle bookkeeping shared by the scan, send and demotion steps. */
+interface CycleCtx {
+  /** Loads this cycle put on the server as `approved` by itself (Auto mode). Unsent ones are demoted afterwards. */
+  autoApproved: Array<{ id: number; datLoadId: string }>;
+  alertsSent: number;
+  alertsSuppressed: number;
+}
+
+/** Load alerts per cycle; the rest are summed up in one "N more loads match" alert. */
+const MAX_LOAD_ALERTS = 5;
+
+async function loadAlert(deps: CycleDeps, ctx: CycleCtx, n: AppNotification, settings: Settings): Promise<void> {
+  if (ctx.alertsSent >= MAX_LOAD_ALERTS) { ctx.alertsSuppressed++; return; }
+  ctx.alertsSent++;
+  await safeNotify(deps, n, settings);
 }
 
 /** Save the cycle's state, keeping a Pause the popup wrote while the cycle was running. */
@@ -117,7 +142,32 @@ async function flushOutbox(deps: CycleDeps, state: LocalState, result: CycleResu
   state.outbox = remaining;
 }
 
-async function scanStage(deps: CycleDeps, state: LocalState, settings: Settings, result: CycleResult): Promise<void> {
+const markSeen = (state: LocalState, datLoadId: string) => { state.seen = trimTail([...state.seen, datLoadId], MAX_SEEN); };
+
+/** A load the server holds as `no_email` was read again: if it now has a valid email, fill it in. */
+async function upgradeContact(
+  deps: CycleDeps, state: LocalState, settings: Settings, result: CycleResult, ctx: CycleCtx, load: ScannedLoad, serverId: number,
+): Promise<void> {
+  if (!isValidEmail(load.brokerEmail)) return; // still no email: nothing to do, no alert
+  const status = settings.mode === 'auto' ? 'approved' : 'queued';
+  try {
+    const stored = await deps.api.setContact(serverId, { brokerEmail: load.brokerEmail, brokerPhone: load.brokerPhone, status });
+    state.noEmail = withoutNoEmail(state.noEmail, load.datLoadId);
+    markSeen(state, load.datLoadId);
+    if (stored.status === 'approved') ctx.autoApproved.push({ id: stored.id, datLoadId: stored.datLoadId });
+    await loadAlert(deps, ctx, emailFoundNotification(stored), settings);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) {
+      // someone already changed it (e.g. skipped it on the dashboard): stop tracking it
+      state.noEmail = withoutNoEmail(state.noEmail, load.datLoadId);
+      markSeen(state, load.datLoadId);
+      return;
+    }
+    result.errors.push(`contact ${load.datLoadId}: ${msg(e)}`); // kept in noEmail: retried next cycle
+  }
+}
+
+async function scanStage(deps: CycleDeps, state: LocalState, settings: Settings, result: CycleResult, ctx: CycleCtx): Promise<void> {
   let read: DatRead | null;
   try { read = await deps.readLoads(); } catch (e) { result.errors.push(`read DAT: ${msg(e)}`); result.skipped = 'no DAT tab'; return; }
   if (!read) { result.skipped = 'no DAT tab'; return; }
@@ -129,17 +179,41 @@ async function scanStage(deps: CycleDeps, state: LocalState, settings: Settings,
 
   for (const load of filterNew(complete, new Set(state.seen))) {
     if (!matchLoad(load, settings).matched) continue;
+    if (Object.hasOwn(state.noEmail, load.datLoadId)) {
+      await upgradeContact(deps, state, settings, result, ctx, load, state.noEmail[load.datLoadId]);
+      continue;
+    }
     const status = !isValidEmail(load.brokerEmail) ? 'no_email' : settings.mode === 'auto' ? 'approved' : 'queued';
     try {
       const { load: stored, created } = await deps.api.postLoad({ ...load, status });
-      state.seen = trimTail([...state.seen, load.datLoadId], MAX_SEEN); // only after the server has it
+      // only after the server has it; a no_email load stays out of `seen` so a later email can upgrade it
+      if (stored.status === 'no_email') state.noEmail = withNoEmail(state.noEmail, load.datLoadId, stored.id);
+      else markSeen(state, load.datLoadId);
       if (created) {
         result.newMatches++;
-        await safeNotify(deps, matchNotification(stored), settings);
+        if (stored.status === 'approved') ctx.autoApproved.push({ id: stored.id, datLoadId: stored.datLoadId });
+        await loadAlert(deps, ctx, matchNotification(stored), settings);
       }
     } catch (e) {
       result.errors.push(`post ${load.datLoadId}: ${msg(e)}`);
     }
+  }
+
+  if (ctx.alertsSuppressed > 0) {
+    await safeNotify(deps, { title: `${ctx.alertsSuppressed} more loads match`, message: 'Open the dashboard to review them.', path: '#/matches' }, settings);
+  }
+}
+
+/**
+ * Auto mode approves loads only for the cycle that found them. Any of those this cycle did not try to send
+ * (quiet hours, daily cap, broker wait, Gmail sign-in, Pause, API trouble) goes back to "Needs approval", so it is
+ * never emailed later — stale, or after the user changed mode or blocked the broker — without the user's click.
+ * Loads with any send-log entry (attempting, sent, failed) are left alone. Errors are ignored.
+ */
+async function demoteUnsent(deps: CycleDeps, state: LocalState, ctx: CycleCtx): Promise<void> {
+  for (const l of ctx.autoApproved) {
+    if (state.sendLog.some((e) => e.loadId === l.id || e.datLoadId === l.datLoadId)) continue;
+    try { await deps.api.requeue(l.id); } catch { /* 409 = it was sent or changed meanwhile; anything else: leave it */ }
   }
 }
 
@@ -266,16 +340,25 @@ export async function runCycle(deps: CycleDeps): Promise<CycleResult> {
   await reconcileStale(deps, state, now, result);
   await flushOutbox(deps, state, result);
 
-  if (isActiveNow(now, settings.activeHours)) await scanStage(deps, state, settings, result);
+  const ctx: CycleCtx = { autoApproved: [], alertsSent: 0, alertsSuppressed: 0 };
+  if (isActiveNow(now, settings.activeHours)) await scanStage(deps, state, settings, result, ctx);
   else result.skipped = 'outside active hours';
 
-  await sendStage(deps, state, settings, now, result);
+  try {
+    await sendStage(deps, state, settings, now, result);
+  } finally {
+    await demoteUnsent(deps, state, ctx);
+  }
   await replyStage(deps, state, settings, now, result);
 
   for (const a of healthAlerts({ now, result, state })) {
     await safeNotify(deps, { title: a.title, message: a.message, path: '#/log' }, settings);
   }
-  if (result.newMatches || result.emailed || result.replies || result.errors.length > 0) {
+  const errorKey = result.errors.join('|');
+  const progress = result.newMatches || result.emailed || result.replies;
+  const repeatedError = !progress && result.errors.length > 0 && errorKey === state.lastErrorKey;
+  state.lastErrorKey = errorKey;
+  if ((progress || result.errors.length > 0) && !repeatedError) {
     const detail = `${result.scanned} read, ${result.newMatches} new, ${result.emailed} emailed, ${result.replies} replies${result.errors.length ? `; ${result.errors.join('; ')}` : ''}`;
     await deps.api.postEvent(result.errors.length > 0 ? 'error' : 'scan', detail.slice(0, 1900)).catch(() => undefined);
   }
