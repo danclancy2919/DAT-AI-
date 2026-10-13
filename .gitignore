@@ -5,3 +5,4 @@ dist
 extension/build.config.json
 site/public/app.js
 *.log
+.local/
