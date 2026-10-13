@@ -18,7 +18,9 @@ interface Opts { settings?: Partial<Settings>; loads?: ScannedLoad[]; state?: Pa
 
 async function setup(o: Opts = {}) {
   const h = makeHarness();
-  await h.api.putSettings({ ...defaultSettings(), ...o.settings });
+  // a signed profile by default: emails are never sent while profile.name is blank
+  const profile = { name: 'Dan', company: 'DC Freight', mc: '123456', phone: '555-0100' };
+  await h.api.putSettings({ ...defaultSettings(), profile, ...o.settings });
   const state = memoryState(o.state);
   const sent: Array<{ to: string; subject: string; body: string }> = [];
   const notes: AppNotification[] = [];
@@ -703,5 +705,52 @@ describe('alert flood and event spam', () => {
     down('still down');
     await runCycle(t.deps);
     expect(await t.h.api.listEvents()).toHaveLength(3);
+  });
+});
+
+describe('blank signature guard (final fix)', () => {
+  const blank = (name: string) => ({ profile: { name, company: 'DC Freight', mc: '123456', phone: '555-0100' } });
+  const guardError = 'Set your name (and MC number) in Settings before emails can be sent';
+
+  it('sends nothing while the profile name is blank, records the error once, and demotes the auto load', async () => {
+    const loads = [makeLoad(), makeLoad({ datLoadId: 'L2', brokerEmail: 'other@broker.example' })];
+    const t = await setup({ settings: { mode: 'auto', brokerCooldownMinutes: 0, ...blank('') }, loads });
+    const r = await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    expect(t.gmail.sendMessage).not.toHaveBeenCalled();
+    expect(r.errors.filter((e) => e === guardError)).toHaveLength(1);
+    expect(await status(t, 1)).toBe('queued');
+    expect(await status(t, 2)).toBe('queued');
+    expect(t.state.current().sendLog).toEqual([]);
+  });
+
+  it('leaves a user-approved load untouched while the name is blank, and sends it once a name is set', async () => {
+    const t = await setup({ settings: blank('') });
+    await runCycle(t.deps);
+    await t.h.api.approve(1);
+    const r = await runCycle(t.deps);
+    expect(r.errors).toContain(guardError);
+    expect(t.sent).toEqual([]);
+    expect(await status(t)).toBe('approved');
+    await t.h.api.putSettings({ ...(await t.h.api.getSettings()), ...blank('Dan') });
+    const r2 = await runCycle(t.deps);
+    expect(r2.errors).not.toContain(guardError);
+    expect(t.sent).toHaveLength(1);
+    expect(await status(t)).toBe('sent');
+  });
+
+  it('treats a whitespace-only name as blank', async () => {
+    const t = await setup({ settings: { mode: 'auto' } });
+    // the API trims names on save, so hand the cycle an untrimmed one directly
+    t.ctx.api = { ...t.h.api, getSettings: async () => ({ ...(await t.h.api.getSettings()), ...blank(' \t ') }) };
+    const r = await runCycle(t.deps);
+    expect(t.sent).toEqual([]);
+    expect(r.errors).toContain(guardError);
+  });
+
+  it('reports nothing when there is nothing to send', async () => {
+    const t = await setup({ settings: blank(''), loads: [] });
+    const r = await runCycle(t.deps);
+    expect(r.errors).toEqual([]);
   });
 });

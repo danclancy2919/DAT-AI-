@@ -220,6 +220,13 @@ async function demoteUnsent(deps: CycleDeps, state: LocalState, ctx: CycleCtx): 
 async function sendStage(deps: CycleDeps, state: LocalState, settings: Settings, now: Date, result: CycleResult): Promise<void> {
   let pending: StoredLoad[];
   try { pending = await deps.api.pendingApprovals(); } catch (e) { result.errors.push(`approvals: ${msg(e)}`); return; }
+  if (pending.length === 0) return;
+
+  if (settings.profile.name.trim() === '') {
+    // never email a broker an unsigned message: hold everything this cycle (Auto loads are demoted afterwards)
+    result.errors.push('Set your name (and MC number) in Settings before emails can be sent');
+    return;
+  }
 
   for (const load of pending) {
     const decision = decideSend({ now, settings, load, log: state.sendLog });
